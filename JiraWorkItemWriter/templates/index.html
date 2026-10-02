@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Story to Jira</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body data-base-url="{{ base_url }}" data-configured="{{ 'false' if missing else 'true' }}">
+
+<header class="masthead">
+  <h1>Story to Jira</h1>
+  <p>Read a story YAML file, build the JSON for Jira's edit-issue call, review it, then send it.</p>
+</header>
+
+<div class="layout">
+  <section class="rail" aria-label="Inputs">
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose a YAML file">
+      <input type="file" id="file" accept=".yaml,.yml,.md,.txt" hidden>
+      <p class="drop-title" id="dropTitle">Drop a YAML file here</p>
+      <p class="drop-sub" id="dropSub">or click to choose one</p>
+    </div>
+
+    <div class="field">
+      <label for="issueKey">Issue to update</label>
+      <input id="issueKey" type="text" placeholder="RTFD-12" autocomplete="off" spellcheck="false">
+      <p class="hint">Read from the file name when it starts with a key.</p>
+    </div>
+
+    <div class="field">
+      <label for="placeholder">Placeholder to replace</label>
+      <input id="placeholder" type="text" placeholder="Detected from the file" autocomplete="off" spellcheck="false">
+      <p class="hint">Every match is swapped for the issue key, for example ICE-TBD-4.</p>
+    </div>
+
+    <label class="check">
+      <input type="checkbox" id="links" checked>
+      <span>Add dependencies as issue links<small>Untick if the issue already has them.</small></span>
+    </label>
+
+    <label class="check">
+      <input type="checkbox" id="mono" {{ 'checked' if description_format == 'monospace' else '' }}>
+      <span>Wrap the description in &#123;&#123; &#125;&#125;<small>RTFD-12 shows its description in monospace.</small></span>
+    </label>
+
+    <button id="generate" class="primary" type="button" disabled>Generate JSON</button>
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <p class="conn {{ 'bad' if missing else '' }}">
+      {% if missing %}
+        Add {{ missing | join(', ') }} to your .env file to enable sending.
+      {% else %}
+        Sends to {{ base_url }}
+      {% endif %}
+    </p>
+  </section>
+
+  <main class="stage" aria-live="polite">
+    <div id="empty" class="empty">
+      <h2>Nothing generated yet</h2>
+      <p>Choose a story file, check the issue key, and select Generate JSON. The request appears here for you to read and edit before it goes anywhere.</p>
+    </div>
+
+    <div id="result" hidden>
+      <p id="replaced" class="note" hidden></p>
+      <ul id="warnings" class="warnings" hidden></ul>
+
+      <div class="request">
+        <div class="request-head">
+          <span class="verb">PUT</span>
+          <code id="endpoint"></code>
+        </div>
+        <textarea id="json" spellcheck="false" aria-label="Request body" rows="18"></textarea>
+        <div class="request-foot">
+          <button id="copy" type="button" class="ghost">Copy JSON</button>
+          <button id="send" type="button" class="primary send">Send to Jira</button>
+        </div>
+      </div>
+
+      <p id="outcome" class="outcome" hidden></p>
+      <pre id="outcomeDetail" class="outcome-detail" hidden></pre>
+
+      <h2 class="section">Where each part goes</h2>
+      <div class="map-wrap">
+      <table class="map">
+        <thead>
+          <tr><th scope="col">YAML key</th><th scope="col">Jira field</th><th scope="col">Stored as</th><th scope="col" class="num">Characters</th></tr>
+        </thead>
+        <tbody id="mapBody"></tbody>
+      </table>
+      </div>
+    </div>
+  </main>
+</div>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h2>Send this update?</h2>
+    <p id="confirmText"></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" class="primary" id="confirmOk">Send update</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
