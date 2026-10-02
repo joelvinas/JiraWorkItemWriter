@@ -1,0 +1,57 @@
+{
+  "fields": {
+    "Acceptance Criteria": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "description": "What validates that the task (or user story) has been completed?",
+      "yaml_key": "acceptance_criteria"
+    },
+    "Implementation Prompt": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "description": "Prompt for AI tools to produce a reviewable implementation plan (no code).",
+      "yaml_key": "implementation_prompt"
+    },
+    "Technical & Architectural Guardrails": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "description": "Explicit design boundaries, allowed import/interface patterns, and reference blueprints that the implementation plan must satisfy.",
+      "yaml_key": "technical_architectural_guardrails"
+    },
+    "Unit & Integration Test Specifications": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "description": "Test cases, scenarios, and coverage plans mapped directly to acceptance criteria to ensure co-generated code and test alignment.",
+      "yaml_key": "unit_integration_test_specifications"
+    },
+    "Phase": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "description": "Delivery phase the epic belongs to, as labeled in the architecture document.",
+      "yaml_key": "phase"
+    },
+    "Document Section Reference": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "description": "Reference to the relevant section in the source documentation.",
+      "yaml_key": "document_section_reference"
+    },
+    "Relative Complexity Note": {
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "description": "Qualitative, AI-generated note on where an epic's risk or complexity sits, for human use when judging relative effort. Never a time or story-point estimate.",
+      "yaml_key": "relative_complexity_note"
+
+    }
+  },
+  "projects": {
+    "TRASH": {
+      "issue_types": {
+        "Epic": [
+          "Phase",
+          "Document Section Reference",
+          "Relative Complexity Note"
+        ],
+        "Story": [
+          "Acceptance Criteria",
+          "Implementation Prompt",
+          "Technical & Architectural Guardrails",
+          "Unit & Integration Test Specifications"
+        ]
+      }
+    }
+  }
+}
