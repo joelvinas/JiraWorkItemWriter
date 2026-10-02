@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import requests
-from dotenv import load_dotenv
 from flask import Flask, jsonify, render_template, request
 
 from jira_payload import ISSUE_KEY_RE, StoryFileError, build_payload, load_field_map, parse_story
+from settings import Settings, SettingsError
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+# Credentials come from .env.writer (see settings.py). Tests replace this object.
+settings = Settings(BASE_DIR)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # story files are small
@@ -20,26 +20,13 @@ app.json.sort_keys = False  # keep fields in the order field_map.json lists them
 FIELD_MAP = load_field_map(BASE_DIR / "field_map.json")
 
 
-def jira_settings() -> dict:
-    """Read credentials from the environment (.env). Never sent to the browser."""
-    base = os.getenv("JIRA_BASE_URL", "").strip().rstrip("/")
-    user = os.getenv("JIRA_USER", "").strip()
-    token = os.getenv("JIRA_API_TOKEN", "").strip()
-    missing = [
-        name
-        for name, value in (("JIRA_BASE_URL", base), ("JIRA_USER", user), ("JIRA_API_TOKEN", token))
-        if not value
-    ]
-    return {"base": base, "user": user, "token": token, "missing": missing}
-
-
 @app.get("/")
 def index():
-    settings = jira_settings()
+    status = settings.status()
     return render_template(
         "index.html",
-        base_url=settings["base"],
-        missing=settings["missing"],
+        site=settings.site(),
+        writer_error=status["writer_error"],
         description_format=FIELD_MAP["fields"]["description"]["format"],
     )
 
@@ -91,19 +78,17 @@ def send():
     if not isinstance(payload, dict) or not payload or not set(payload) <= {"fields", "update"}:
         return jsonify(ok=False, error="The request body must be JSON with a fields and/or update section."), 400
 
-    settings = jira_settings()
-    if settings["missing"]:
-        return (
-            jsonify(ok=False, error="Missing in .env: " + ", ".join(settings["missing"]) + "."),
-            400,
-        )
+    try:
+        creds = settings.writer()
+    except SettingsError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
 
-    url = f"{settings['base']}/rest/api/2/issue/{issue_key}"
+    url = f"{creds.api_base(settings.gateway, 2)}/issue/{issue_key}"
     try:
         resp = requests.put(
             url,
             json=payload,
-            auth=(settings["user"], settings["token"]),
+            auth=creds.auth,
             headers={"Accept": "application/json"},
             timeout=30,
         )
@@ -115,15 +100,16 @@ def send():
     except ValueError:
         detail = resp.text[:2000]
 
+    site = settings.site()
     return jsonify(
         ok=resp.status_code in (200, 204),
         status=resp.status_code,
         reason=resp.reason,
         detail=detail,
-        browse_url=f"{settings['base']}/browse/{issue_key}",
+        browse_url=f"{site}/browse/{issue_key}" if site else None,
     )
 
 
 if __name__ == "__main__":
     # Bound to localhost on purpose: the app holds your Jira credentials.
-    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "5000")), debug=False)
+    app.run(host="127.0.0.1", port=settings.port(), debug=False)

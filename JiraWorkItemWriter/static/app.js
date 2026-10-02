@@ -12,7 +12,7 @@
 
   if (!configured) {
     sendBtn.disabled = true;
-    sendBtn.title = "Add your Jira settings to .env first";
+    sendBtn.title = "Add your Jira settings to .env.writer first";
   }
 
   // ---- file handling ----------------------------------------------------

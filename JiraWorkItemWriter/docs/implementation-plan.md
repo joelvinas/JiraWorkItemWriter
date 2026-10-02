@@ -21,7 +21,9 @@ Ground rules for every phase:
 
 **Done when:** baseline known, sample read, housekeeping applied. All three are true.
 
-## Phase 1: Settings and credentials
+## Phase 1: Settings and credentials (done)
+
+Built: `settings.py` (`Settings`, `Credentials`, `read_credentials`, `read_config`, `SettingsError`), `tests/test_settings.py` (23 tests) and `tests/test_app_gateway.py` (10 tests). `app.py` now sends through the gateway as the writer service account, reading `.env.writer`. Additions beyond the original plan: an optional `site` key in `config.json` (used only for the "Open TRASH-12" link, since the gateway URL has no site address), and `PORT` read from `.env.writer` because `.env` is no longer loaded into the environment. The old `.env` is no longer read.
 
 New `settings.py`. Reads `config.json` and the two credential files.
 - Use `dotenv_values(path)` to read each `.env.*` into its own dict. Do **not** use `load_dotenv(override=True)` into `os.environ` as the Checker did; two credential files in one process would overwrite each other.

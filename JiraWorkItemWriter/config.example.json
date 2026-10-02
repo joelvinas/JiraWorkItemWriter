@@ -1,4 +1,5 @@
 {
+  "site": "https://your-site.atlassian.net",
   "fields": {
     "Acceptance Criteria": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",

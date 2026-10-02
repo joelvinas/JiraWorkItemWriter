@@ -6,7 +6,7 @@
   <title>Story to Jira</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
-<body data-base-url="{{ base_url }}" data-configured="{{ 'false' if missing else 'true' }}">
+<body data-base-url="{{ site }}" data-configured="{{ 'false' if writer_error else 'true' }}">
 
 <header class="masthead">
   <h1>Story to Jira</h1>
@@ -46,11 +46,11 @@
     <button id="generate" class="primary" type="button" disabled>Generate JSON</button>
     <p id="error" class="error" role="alert" hidden></p>
 
-    <p class="conn {{ 'bad' if missing else '' }}">
-      {% if missing %}
-        Add {{ missing | join(', ') }} to your .env file to enable sending.
+    <p class="conn {{ 'bad' if writer_error else '' }}">
+      {% if writer_error %}
+        {{ writer_error }}
       {% else %}
-        Sends to {{ base_url }}
+        Sends through the Atlassian gateway.
       {% endif %}
     </p>
   </section>
