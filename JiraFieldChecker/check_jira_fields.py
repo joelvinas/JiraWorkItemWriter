@@ -619,7 +619,11 @@ def main():
     if jira.mode == "oauth" and os.environ.get("JIRA_API_TOKEN"):
         print("Note: JIRA_API_TOKEN is also set but ignored, because JIRA_CLIENT_ID/SECRET are present.")
     print(f"Authenticated as: {describe_identity(jira)}\n")
-    result = run(jira, cfg, Approver(args.check_only, args.yes, args.yes_screens))
+    try:
+        result = run(jira, cfg, Approver(args.check_only, args.yes, args.yes_screens))
+    except JiraError as e:  # e.g. wrong token, expired token, wrong cloud ID
+        sys.exit(f"\nJira rejected a request: {e}\n"
+                 f"Check {args.env_file}: email, API token (not expired or revoked), cloud ID, and token scopes.")
     wrote = write_outputs(result, args.output)
     print_report(result)
     if jira.denied:
