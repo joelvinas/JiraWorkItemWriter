@@ -7,14 +7,19 @@ Ground rules for every phase:
 - Live checks against TRASH are manual and listed under "Live check" in each phase. Do them with the writer credential unless the phase says otherwise.
 - Each phase leaves the app runnable. The current story-edit flow keeps working until Phase 9 replaces it.
 
-## Phase 0: Baseline and housekeeping
+## Phase 0: Baseline and housekeeping (done)
 
-- Run `python -m unittest discover -s tests -v`. Record which tests pass today. The tests read `samples/RTFD-12_YAML.md` and `samples/RTFD-12.xml`, and no `samples/` folder showed up in the directory listing, so expect failures. If the samples are missing, restore them before anything else, because they are the ground truth for the payload tests.
-- Commit or review the uncommitted change in `JiraFieldChecker/check_jira_fields.py`. After that the Checker folder is safe to delete (its tracked code stays in git history). Delete it **after Phase 4**, when its logic has been ported and compared.
-- Add `markdown` to `requirements.txt` (renders the instructions page, Phase 5).
-- Replace `.env.example` with the writer variables (`JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_CLOUD_ID`). Admin variables are the same three names in `.env.admin`.
+- **Baseline test result:** `python -m unittest discover -s tests -v` runs 2 tests and both error at import. `test_app.py` and `test_payload.py` read `samples/RTFD-12_YAML.md` and `samples/RTFD-12.xml`, which do not exist (`samples/` holds only `proj-epic-01.yaml`). The old story tests are therefore not a usable safety net yet. Decision: leave them untouched for now and restore them against real data when the XML is exported from the new front end (Phase 8 / 11), rather than invent fixtures.
+- **Epic sample shape:** `samples/proj-epic-01.yaml` is a **one-item YAML list** with no `epics:` wrapper (it parses to a list of one mapping). Phase 6's Epic parser therefore accepts three shapes: an `epics:` mapping, a list of Epic mappings, and a single bare Epic mapping. The sample is also a good first test case: its text cites `PROJ-Epic-02` to `-07`, `-17` and `-18`, none of which exist yet, so every reference must stay pending.
+- **Checker folder:** commit or review the uncommitted change in `JiraFieldChecker/check_jira_fields.py` before deleting. Delete the folder **after Phase 4**, when its logic has been ported and compared. Its tracked code stays in git history.
+- **Done in this phase:**
+  - `Markdown>=3.5` added to `requirements.txt` and installed in `.venv`.
+  - `.env.example` now describes the writer variables (`JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_CLOUD_ID`) and mentions `.env.admin`.
+  - `install.bat` creates `.env.writer` and `config.json` from their examples, instead of `.env`.
+  - `.gitignore` covers `.env.*`, `config.json`, `field_ids*.json` and trace logs.
+- **Known gap until Phase 1:** `app.py` still reads the old `.env` (`JIRA_BASE_URL`, `JIRA_USER`). The existing `.env` keeps working until `settings.py` replaces it.
 
-**Done when:** the baseline test result is known and the samples exist.
+**Done when:** baseline known, sample read, housekeeping applied. All three are true.
 
 ## Phase 1: Settings and credentials
 
@@ -71,7 +76,17 @@ New `field_setup.py`, ported from the Checker's create logic.
 
 - Route `GET /help/setup` renders `docs/support/SETUP-service-accounts.md` with the `markdown` library (extensions: `tables`, `fenced_code`, `toc`). One source of truth, as decided.
 - Link it from the nav, from the Setup page, and from every "field missing" or "refused" message.
-- Edit the guide (your file) in three places so it matches the app: replace the `Test_1/2/3.bat` run order with the Setup page and Field check; add the line telling the operator to add `Interim-Site-Admin` to the administrators group only if they want automation, and to remove it afterwards; replace "the tool" wording that assumes a CLI.
+- **The Checker's `.bat` files are not carried over.** They were only a series of tests (install = installation check, `Test_1` = read-only as admin, `Test_2` = write once as admin, `Test_3` = read-only as the writer). They become a **self-check** built into the app and the test suite instead:
+
+  | Old `.bat` | New home |
+  |---|---|
+  | `install.bat` (installation check) | Startup check in the app (Python and dependencies importable, `config.json` valid, credential files present and complete) plus the repo's own `install.bat` launcher |
+  | `Test_1.bat` (read-only, admin) | Self-check "Setup read-only": Phase 4's `plan()`, nothing applied |
+  | `Test_2.bat` (write once, admin) | Self-check "Setup apply": Phase 4's `apply()`, with the same approval groups |
+  | `Test_3.bat` (read, writer) | Self-check "Writer can create": Phase 3's discovery on the writer credential, success means every configured field is create-ready |
+
+  In the test suite the same four checks run against the fake Jira by default, and against real Jira only when `RUN_LIVE=1` is set (marked live tests, skipped otherwise). Self-check results are shown on a `/selfcheck` page and each live check reports which credential it used.
+- Edit the guide (your file) in three places so it matches the app: replace the `Test_1/2/3.bat` run order with the self-check page; add the line telling the operator to add `Interim-Site-Admin` to the administrators group only if they want automation, and to remove it afterwards; replace "the tool" wording that assumes a CLI.
 - Page is local-only and the source file is trusted, so no HTML sanitising is needed; do not render any other user-supplied markdown this way.
 
 **Tests:** page renders, tables and code fences present, no credential values.
@@ -81,7 +96,7 @@ New `field_setup.py`, ported from the Checker's create logic.
 
 New `keys.py` and changes to `jira_payload.py`.
 - One place for the patterns: `@@Epic-NN@@`, `@@Story-EE-NN@@`, plus the legacy `PROJ-Epic-NN` / `PROJ-Story-EE-NN` while old files exist.
-- `parse_epics(text)` accepts either an `epics:` list or a single bare Epic block. `parse_story(text)` keeps requiring `jira_fields`. Level check: reject the wrong root with a clear message.
+- `parse_epics(text)` accepts an `epics:` mapping, a list of Epic mappings (the shape of `samples/proj-epic-01.yaml`), or a single bare Epic mapping. `parse_story(text)` keeps requiring `jira_fields`. Level check: reject the wrong root with a clear message.
 - Validate: Epic `key` present and unique per file; Epic-level warns when `relative_complexity_note` is absent; Story `parent` present.
 - `render(text, key_map)`: whole-token replacement of every known proposed key, leaving unknown ones; `unresolved(text)`: list of tokens still present. Reuse the lookaround approach already in `_replace`.
 - Retire `X-TBD-n` detection and the "Placeholder to replace" field once Phase 10 lands.
