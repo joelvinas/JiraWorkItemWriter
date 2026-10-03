@@ -1,0 +1,70 @@
+{
+  "fields": {
+    "Phase": {
+      "id": "customfield_10043",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "jql": "cf[10043]",
+      "yaml_key": "phase"
+    },
+    "Document Section Reference": {
+      "id": "customfield_10044",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+      "jql": "cf[10044]",
+      "yaml_key": "document_section_reference"
+    },
+    "Relative Complexity Note": {
+      "id": "customfield_10045",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "jql": "cf[10045]",
+      "yaml_key": "relative_complexity_note"
+    },
+    "Acceptance Criteria": {
+      "id": "customfield_10046",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "jql": "cf[10046]",
+      "yaml_key": "acceptance_criteria"
+    },
+    "Implementation Prompt": {
+      "id": "customfield_10047",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "jql": "cf[10047]",
+      "yaml_key": "implementation_prompt"
+    },
+    "Technical & Architectural Guardrails": {
+      "id": "customfield_10048",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "jql": "cf[10048]",
+      "yaml_key": "technical_architectural_guardrails"
+    },
+    "Unit & Integration Test Specifications": {
+      "id": "customfield_10049",
+      "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      "jql": "cf[10049]",
+      "yaml_key": "unit_integration_test_specifications"
+    }
+  },
+  "projects": {
+    "TRASH": {
+      "id": "10003",
+      "issue_types": {
+        "Epic": {
+          "id": "10000",
+          "fields": {
+            "Phase": "customfield_10043",
+            "Document Section Reference": "customfield_10044",
+            "Relative Complexity Note": "customfield_10045"
+          }
+        },
+        "Story": {
+          "id": "10017",
+          "fields": {
+            "Acceptance Criteria": "customfield_10046",
+            "Implementation Prompt": "customfield_10047",
+            "Technical & Architectural Guardrails": "customfield_10048",
+            "Unit & Integration Test Specifications": "customfield_10049"
+          }
+        }
+      }
+    }
+  }
+}

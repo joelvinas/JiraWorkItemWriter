@@ -23,6 +23,7 @@ REQUIRED = ("JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_CLOUD_ID")
 WRITER_FILE = ".env.writer"
 ADMIN_FILE = ".env.admin"
 CONFIG_FILE = "config.json"
+FIELD_IDS_FILE = "field_ids.json"
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
 KNOWN_FIELD_TYPES = (f"{CF}:textfield", f"{CF}:textarea")
@@ -129,6 +130,11 @@ class Settings:
     def __init__(self, base_dir: str | Path, gateway: str = GATEWAY):
         self.base_dir = Path(base_dir)
         self.gateway = gateway
+
+    @property
+    def field_ids_path(self) -> Path:
+        """Where the rebuilt field-ID cache lives (git-ignored; the app can always regenerate it)."""
+        return self.base_dir / FIELD_IDS_FILE
 
     def writer(self) -> Credentials:
         return read_credentials(self.base_dir / WRITER_FILE, "writer")

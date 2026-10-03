@@ -11,6 +11,7 @@ prints a credential. Results are printed to stderr so they show in the run outpu
 These tests are for development only: drop the write tests once the working version is accepted.
 """
 
+import json
 import os
 import sys
 import time
@@ -23,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from adf import adf_to_text, comparable, field_to_adf, find_nodes, text_to_adf  # noqa: E402
+from field_discovery import cache_from, discover  # noqa: E402
 from jira_client import JiraClient, JiraError  # noqa: E402
 from settings import Settings  # noqa: E402
 
@@ -97,6 +99,16 @@ class LiveReadOnly(unittest.TestCase):
             required = sorted(k for k, v in meta.items() if v.get("required") and not v.get("hasDefaultValue") and k not in AUTO_FIELDS)
             say(f"{name}: create-ready {ids}; parent on create: {'parent' in meta}; other required: {required}")
             self.assertTrue(all(ids.values()), f"{name}: not create-ready for {ids}")
+
+    def test_field_discovery_rebuilds_the_saved_trash_cache_exactly(self):
+        """The Phase 3 acceptance test: GET calls alone, as the writer, reproduce the Checker's field_ids.json."""
+        saved = json.loads((ROOT / "tests" / "fixtures" / "field_ids.trash.json").read_text(encoding="utf-8"))
+        result = discover(self.client, self.config)
+        say("discovery ok:", result["ok"], "| problems:", result["problems"], "| warnings:", result["warnings"])
+        say("calls the writer could not make:", [d["call"] for d in result["denied"]] or "none")
+        self.assertTrue(result["ok"], result["problems"])
+        self.assertEqual(json.dumps(cache_from(result), indent=2), json.dumps(saved, indent=2))
+        say("rebuilt cache is identical to the saved TRASH field_ids.json")
 
     def test_link_types(self):
         types = self.client.get("/issueLinkType")["issueLinkTypes"]

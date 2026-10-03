@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import requests
 from flask import Flask, jsonify, render_template, request
 
+from field_discovery import discover, load_cache, write_cache
+from jira_client import JiraClient, JiraError
 from jira_payload import ISSUE_KEY_RE, StoryFileError, build_payload, load_field_map, parse_story
 from settings import Settings, SettingsError
 
@@ -29,6 +32,41 @@ def index():
         writer_error=status["writer_error"],
         description_format=FIELD_MAP["fields"]["description"]["format"],
     )
+
+
+@app.get("/fields")
+def fields_page():
+    return render_template("fields.html", writer_error=settings.status()["writer_error"])
+
+
+@app.get("/api/fields/report")
+def fields_report():
+    """The last field check on disk, so the page can show it without calling Jira."""
+    path = settings.field_ids_path.with_suffix(".report.json")
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = None
+    return jsonify(report=report, cache_exists=load_cache(settings.field_ids_path) is not None)
+
+
+@app.post("/api/fields/rebuild")
+def fields_rebuild():
+    """Rebuild field_ids.json with read-only GET calls, as the writer. Nothing in Jira changes."""
+    try:
+        config = settings.config()
+        client = JiraClient(settings.writer(), gateway=settings.gateway)
+    except SettingsError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    try:
+        with client:
+            result = discover(client, config)
+    except JiraError as exc:
+        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+    except requests.RequestException as exc:
+        return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
+    written = write_cache(result, settings.field_ids_path)
+    return jsonify(ok=True, result=result, cache_written=written)
 
 
 @app.post("/api/generate")

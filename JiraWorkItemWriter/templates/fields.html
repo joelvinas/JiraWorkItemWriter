@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Field check</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body data-configured="{{ 'false' if writer_error else 'true' }}">
+
+<header class="masthead">
+  <h1>Field check</h1>
+  <p>Ask Jira which custom fields exist and which ones the writer account can use to create issues. Nothing in Jira is changed.</p>
+  <p class="nav"><a href="/">Upload</a> &middot; Field check</p>
+</header>
+
+<main class="wide">
+  <div class="actions">
+    <button id="rebuild" class="primary" type="button">Rebuild field IDs</button>
+    <span id="state" class="hint"></span>
+  </div>
+
+  <p class="conn {{ 'bad' if writer_error else '' }}">
+    {% if writer_error %}
+      {{ writer_error }}
+    {% else %}
+      Runs as the writer service account, using read-only calls.
+    {% endif %}
+  </p>
+
+  <p id="error" class="error" role="alert" hidden></p>
+  <p id="summary" class="note" hidden></p>
+  <ul id="problems" class="warnings" hidden></ul>
+  <ul id="notes" class="warnings" hidden></ul>
+  <p id="denied" class="note" hidden></p>
+
+  <div id="results"></div>
+
+  <p class="hint">A missing field is created on the Setup page or by hand in Jira; see docs/support/SETUP-service-accounts.md.</p>
+</main>
+
+<script src="{{ url_for('static', filename='fields.js') }}"></script>
+</body>
+</html>

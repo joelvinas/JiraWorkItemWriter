@@ -255,3 +255,9 @@ dialog p { margin: 0 0 1.2rem; color: var(--muted); overflow-wrap: anywhere; }
   .rail { position: static; }
   .masthead { padding-top: 1.75rem; }
 }
+
+/* ---- field check page ---- */
+.nav { font-size: 0.9rem; }
+.nav a { color: var(--viridian-deep); }
+.wide { max-width: 1180px; margin: 0 auto; padding: 0 1.5rem 3rem; }
+.actions { display: flex; align-items: center; gap: 1rem; margin: 0 0 0.75rem; }

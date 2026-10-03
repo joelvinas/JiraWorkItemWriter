@@ -65,7 +65,17 @@ New `jira_client.py`, ported from the Checker's `Jira` and `JiraError`.
 **Live check (spike):** done on v3; see the results above.
 **Done when:** a script can list TRASH fields through the client as the writer.
 
-## Phase 3: Field discovery (rebuild `field_ids.json` with GET)
+## Phase 3: Field discovery (rebuild `field_ids.json` with GET) (done)
+
+Built: `field_discovery.py` (`discover`, `write_cache`, `load_cache`, `ids_for`, plus the ported read helpers `context_covers`, `project_screens`, `screen_contents`, `create_meta`), the **Field check** page (`/fields`, `templates/fields.html`, `static/fields.js`), routes `POST /api/fields/rebuild` and `GET /api/fields/report`, `Settings.field_ids_path`, the reference file `tests/fixtures/field_ids.trash.json` (copied from the Checker), and tests: `tests/test_field_discovery.py` (35), `tests/test_app_fields.py` (13) and one live test.
+
+Behaviour worth knowing:
+- Everything is a GET and runs on the writer credential. `discover(client, config, diagnose=...)`: `failures` (default) reads contexts and screens only to explain a field that is not creatable; `all` reads them for every field (for the Setup page, needs Administer Jira); `none` never does. Reads the writer cannot make are listed as "calls Jira refused" and show as `?`.
+- The cache (`field_ids.json`) is written only when every check passes, atomically; the full report (`field_ids.report.json`) is always written. A failed check leaves any existing cache untouched. Both files are git-ignored.
+- The Checker's creation logic (create field, add context, add to screen) is **not** in this module; it is Phase 4.
+- The "Setup page" link in messages points at the instructions page, which arrives in Phase 5; until then messages name `docs/support/SETUP-service-accounts.md`.
+
+**Live result (writer, TRASH):** the rebuilt `field_ids.json` is byte-identical to the saved copy (identical SHA-256), with no problems, no warnings and no refused calls. This was checked both by the live test and by calling the app's own `/api/fields/rebuild` endpoint.
 
 New `field_discovery.py`, ported from `resolve_field`, `create_meta` and the read half of `process_project`. Read-only, writer credential.
 - `discover(client, config)` returns `{fields: {name: {id, type, status}}, projects: {key: {id, issue_types: {name: {id, fields, parent_available, other_required_on_create}}}}, problems, warnings}`.
