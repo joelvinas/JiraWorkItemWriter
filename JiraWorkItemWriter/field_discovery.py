@@ -38,9 +38,13 @@ def referenced_fields(config: dict) -> list[str]:
 
 
 def resolve_field(name: str, spec: dict, all_fields: list[dict]) -> dict:
-    """Find a custom field by name and type. Never creates anything."""
+    """Find a custom field by its exact name and type. Never creates anything.
+
+    The name must match character for character: no case folding, no trimming, no handling of
+    renamed fields. A field with any other name is not this field.
+    """
     wanted = spec["type"]
-    same_name = [f for f in all_fields if f.get("custom") and f["name"].strip().lower() == name.strip().lower()]
+    same_name = [f for f in all_fields if f.get("custom") and f["name"] == name]
     typed = [f for f in same_name if f.get("schema", {}).get("custom") == wanted]
     if len(typed) == 1:
         return {"id": typed[0]["id"], "type": wanted, "status": "found"}
@@ -147,15 +151,21 @@ def _check_project(client, pkey, proj, fields, failures, warnings, diagnose):
         return None
     pid = str(project["id"])
     project_types = client.get("/issuetype/project", projectId=pid)
-    type_by_name = {t["name"].lower(): str(t["id"]) for t in project_types}
+    # Issue types match case-insensitively (a case-only difference cannot point at another type), but
+    # nothing else is tolerated. Fields are different: their names must match exactly.
+    types_by_name: dict[str, list[str]] = {}
+    for t in project_types:
+        types_by_name.setdefault(t["name"].casefold(), []).append(str(t["id"]))
     name_by_id = {str(t["id"]): t["name"] for t in project_types}
     all_ids = set(name_by_id)
 
     type_ids: dict[str, str] = {}
     for issue_type in proj["issue_types"]:
-        tid = type_by_name.get(issue_type.lower())
-        if tid:
-            type_ids[issue_type] = tid
+        matches = types_by_name.get(issue_type.casefold(), [])
+        if len(matches) == 1:
+            type_ids[issue_type] = matches[0]
+        elif matches:
+            failures.append(f"{pkey}: issue type '{issue_type}' is ambiguous: several issue types differ only by case")
         else:
             failures.append(f"{pkey}: issue type '{issue_type}' is not in this project")
 

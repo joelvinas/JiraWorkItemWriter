@@ -2,35 +2,101 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import requests
 from flask import Flask, jsonify, render_template, request
 
-from field_discovery import discover, load_cache, write_cache
+from field_discovery import discover, ids_for, load_cache, write_cache
 from jira_client import JiraClient, JiraError
-from jira_payload import ISSUE_KEY_RE, StoryFileError, build_payload, load_field_map, parse_story
+from jira_payload import (
+    ISSUE_KEY_RE,
+    StoryFileError,
+    build_payload,
+    load_field_map,
+    parse_story,
+    resolve_field_ids,
+)
 from settings import Settings, SettingsError
 
 BASE_DIR = Path(__file__).resolve().parent
 # Credentials come from .env.writer (see settings.py). Tests replace this object.
 settings = Settings(BASE_DIR)
+FIELD_MAP_PATH = BASE_DIR / "field_map.json"
+STORY_ISSUE_TYPE = "Story"
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # story files are small
 app.json.sort_keys = False  # keep fields in the order field_map.json lists them
-FIELD_MAP = load_field_map(BASE_DIR / "field_map.json")
+
+
+def field_map() -> dict:
+    """field_map.json, read on use, so a missing or broken file is a readable message and not a crash."""
+    try:
+        return load_field_map(FIELD_MAP_PATH)
+    except FileNotFoundError:
+        raise StoryFileError("field_map.json is missing. Restore it from the repository (git checkout field_map.json).")
+    except ValueError as exc:
+        raise StoryFileError(f"field_map.json is not valid JSON: {exc}")
+
+
+def run_field_check() -> tuple[dict, bool]:
+    """Ask Jira which declared fields exist and are usable (GET calls only, as the writer).
+
+    The answer always comes from Jira, never from a saved file. Refreshes field_ids.json and
+    the report as a by-product. Returns (result, cache_written).
+    Raises SettingsError, JiraError or requests.RequestException.
+    """
+    config = settings.config()
+    with JiraClient(settings.writer(), gateway=settings.gateway) as client:
+        result = discover(client, config)
+    return result, write_cache(result, settings.field_ids_path)
+
+
+def story_field_ids(issue_key: str) -> dict[str, str]:
+    """{yaml_key: customfield_id} for Story fields in the key's project.
+
+    Uses field_ids.json when it exists. When it does not, the ids are rebuilt by running the
+    field check against Jira; if that fails the reason is given and nothing is guessed.
+    """
+    project = issue_key.rsplit("-", 1)[0]
+    cache = load_cache(settings.field_ids_path)
+    if cache is None:
+        try:
+            result, _ = run_field_check()
+        except SettingsError as exc:
+            raise StoryFileError(str(exc))
+        except JiraError as exc:
+            raise StoryFileError(f"field_ids.json does not exist and Jira could not be asked to rebuild it: {exc}")
+        except requests.RequestException as exc:
+            raise StoryFileError(f"field_ids.json does not exist and Jira could not be reached to rebuild it ({exc.__class__.__name__}).")
+        cache = load_cache(settings.field_ids_path)
+        if cache is None:
+            first = result["problems"][0] if result["problems"] else "unknown problem"
+            raise StoryFileError(
+                f"field_ids.json does not exist and the field check failed, so the Jira field ids are unknown: {first}. "
+                "Open the Field check page."
+            )
+    try:
+        return ids_for(cache, project, STORY_ISSUE_TYPE)
+    except KeyError:
+        raise StoryFileError(f"{project} / {STORY_ISSUE_TYPE} is not in field_ids.json. Check that config.json lists project {project}.")
 
 
 @app.get("/")
 def index():
     status = settings.status()
+    try:
+        description_format = field_map()["fields"]["description"]["format"]
+        map_error = ""
+    except StoryFileError as exc:
+        description_format, map_error = "monospace", str(exc)
     return render_template(
         "index.html",
         site=settings.site(),
         writer_error=status["writer_error"],
-        description_format=FIELD_MAP["fields"]["description"]["format"],
+        map_error=map_error,
+        description_format=description_format,
     )
 
 
@@ -39,33 +105,17 @@ def fields_page():
     return render_template("fields.html", writer_error=settings.status()["writer_error"])
 
 
-@app.get("/api/fields/report")
-def fields_report():
-    """The last field check on disk, so the page can show it without calling Jira."""
-    path = settings.field_ids_path.with_suffix(".report.json")
+@app.post("/api/fields/check")
+def fields_check():
+    """Run the field check now. Read-only for Jira; the page calls this every time it opens."""
     try:
-        report = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        report = None
-    return jsonify(report=report, cache_exists=load_cache(settings.field_ids_path) is not None)
-
-
-@app.post("/api/fields/rebuild")
-def fields_rebuild():
-    """Rebuild field_ids.json with read-only GET calls, as the writer. Nothing in Jira changes."""
-    try:
-        config = settings.config()
-        client = JiraClient(settings.writer(), gateway=settings.gateway)
+        result, written = run_field_check()
     except SettingsError as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    try:
-        with client:
-            result = discover(client, config)
     except JiraError as exc:
         return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
     except requests.RequestException as exc:
         return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
-    written = write_cache(result, settings.field_ids_path)
     return jsonify(ok=True, result=result, cache_written=written)
 
 
@@ -81,10 +131,14 @@ def generate():
         overrides["description"] = "plain"
 
     try:
+        fmap = field_map()
+        key = str(body.get("issue_key", "")).strip().upper()
+        if ISSUE_KEY_RE.match(key):  # a bad key is reported by build_payload below
+            fmap = resolve_field_ids(fmap, story_field_ids(key))
         story = parse_story(text)
         result = build_payload(
             story,
-            FIELD_MAP,
+            fmap,
             issue_key=str(body.get("issue_key", "")),
             placeholder=str(body.get("placeholder", "")),
             include_links=bool(body.get("include_links", True)),

@@ -8,6 +8,7 @@ and for textarea custom fields, which is how the existing issues are stored.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -30,6 +31,29 @@ class StoryFileError(ValueError):
 def load_field_map(path: str | Path) -> dict:
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def resolve_field_ids(field_map: dict, ids: dict[str, str]) -> dict:
+    """Return a copy of the field map with every custom field's Jira id filled in.
+
+    `ids` is {yaml_key: customfield_id} from the field check. Built-in fields name
+    their Jira field in field_map.json already and are left alone.
+    """
+    resolved = copy.deepcopy(field_map)
+    unknown = []
+    for yaml_key, cfg in resolved["fields"].items():
+        if "jira_field" in cfg:
+            continue
+        if yaml_key in ids:
+            cfg["jira_field"] = ids[yaml_key]
+        else:
+            unknown.append(yaml_key)
+    if unknown:
+        raise StoryFileError(
+            "The field check has no Jira field for: " + ", ".join(unknown)
+            + ". Check that config.json declares them (with a yaml_key) and that the Field check page passes."
+        )
+    return resolved
 
 
 def parse_story(text: str) -> dict:
@@ -155,6 +179,8 @@ def build_payload(
     fields: dict[str, str] = {}
     report: list[dict] = []
     for yaml_key, cfg in mapped.items():
+        if "jira_field" not in cfg:
+            raise StoryFileError(f"{yaml_key} has no Jira field id yet (call resolve_field_ids with the field check's ids).")
         fmt = overrides.get(yaml_key, cfg["format"])
         if fmt not in FORMATS:
             raise StoryFileError(f"Unknown format '{fmt}' for {yaml_key}.")

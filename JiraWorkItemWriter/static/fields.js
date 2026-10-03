@@ -3,8 +3,6 @@
   const configured = document.body.dataset.configured === "true";
   const mark = (v) => (v === true ? "yes" : v === false ? "NO" : "?");
 
-  if (!configured) $("rebuild").disabled = true;
-
   function show(el, text) {
     el.textContent = text;
     el.hidden = !text;
@@ -20,21 +18,27 @@
     ul.hidden = items.length === 0;
   }
 
-  function cell(tr, text, cls) {
+  function cell(tr, text) {
     const td = document.createElement("td");
     td.textContent = text;
-    if (cls) td.className = cls;
     tr.appendChild(td);
   }
 
-  function render(result, cacheWritten) {
+  function clear() {
     show($("error"), "");
+    show($("summary"), "");
+    listInto($("problems"), []);
+    listInto($("notes"), []);
+    show($("denied"), "");
+    $("results").replaceChildren();
+  }
+
+  function render(result, cacheWritten) {
     show(
       $("summary"),
       result.ok
-        ? "All checks passed." + (cacheWritten === true ? " field_ids.json was rebuilt." : "")
-        : "Some checks failed." +
-            (cacheWritten === false ? " field_ids.json was not changed; the full report was saved." : "")
+        ? "All checks passed." + (cacheWritten ? " field_ids.json was refreshed." : "")
+        : "Some checks failed. field_ids.json was not changed; the full report was saved."
     );
     $("summary").className = "note" + (result.ok ? "" : " error");
     listInto($("problems"), result.problems || []);
@@ -49,7 +53,6 @@
     );
 
     const root = $("results");
-    root.replaceChildren();
     Object.entries(result.projects || {}).forEach(([pkey, project]) => {
       Object.entries(project.issue_types).forEach(([issueType, entry]) => {
         const h = document.createElement("h2");
@@ -97,43 +100,38 @@
     });
   }
 
-  async function loadLast() {
-    try {
-      const data = await (await fetch("/api/fields/report")).json();
-      if (data.report) {
-        render(data.report, undefined);
-        $("state").textContent = data.cache_exists
-          ? "Showing the last check. field_ids.json exists."
-          : "Showing the last check. field_ids.json does not exist yet.";
-      } else {
-        $("state").textContent = "No check has been run yet.";
-      }
-    } catch (err) {
-      $("state").textContent = "";
-    }
-  }
-
-  $("rebuild").addEventListener("click", async () => {
-    const button = $("rebuild");
+  async function check() {
+    const button = $("recheck");
     button.disabled = true;
+    clear();
     $("state").textContent = "Asking Jira...";
     try {
-      const res = await fetch("/api/fields/rebuild", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const res = await fetch("/api/fields/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
       const data = await res.json();
       if (!data.ok) {
         show($("error"), data.error || "Something went wrong.");
-        $("state").textContent = "";
+        $("state").textContent = "The check did not complete.";
         return;
       }
       render(data.result, data.cache_written);
-      $("state").textContent = "Done.";
+      $("state").textContent = "Checked with Jira at " + new Date().toLocaleTimeString() + ".";
     } catch (err) {
       show($("error"), "Could not reach the app. Is it still running?");
       $("state").textContent = "";
     } finally {
       button.disabled = !configured;
     }
-  });
+  }
 
-  loadLast();
+  $("recheck").addEventListener("click", check);
+  if (configured) {
+    check();
+  } else {
+    $("recheck").disabled = true;
+    $("state").textContent = "Fix the setting above, then reload this page.";
+  }
 })();

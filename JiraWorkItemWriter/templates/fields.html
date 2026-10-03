@@ -10,13 +10,13 @@
 
 <header class="masthead">
   <h1>Field check</h1>
-  <p>Ask Jira which custom fields exist and which ones the writer account can use to create issues. Nothing in Jira is changed.</p>
+  <p>Asks Jira, right now, which of the fields listed in config.json exist and which ones the writer account can use to create issues. The check runs each time this page opens.</p>
   <p class="nav"><a href="/">Upload</a> &middot; Field check</p>
 </header>
 
 <main class="wide">
   <div class="actions">
-    <button id="rebuild" class="primary" type="button">Rebuild field IDs</button>
+    <button id="recheck" class="primary" type="button">Check again</button>
     <span id="state" class="hint"></span>
   </div>
 
@@ -24,7 +24,7 @@
     {% if writer_error %}
       {{ writer_error }}
     {% else %}
-      Runs as the writer service account, using read-only calls.
+      Read-only: this only reads from Jira and never changes it. It also refreshes the local field_ids.json when every check passes.
     {% endif %}
   </p>
 

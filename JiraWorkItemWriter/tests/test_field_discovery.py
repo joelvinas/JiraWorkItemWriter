@@ -153,18 +153,50 @@ class FieldProblems(DiscoveryCase):
         self.assertIn(IDS["Phase"], result["problems"][0])
 
     def test_two_fields_with_one_name_are_ambiguous(self):
-        twin = {"id": "customfield_99999", "name": "phase", "custom": True, "schema": {"custom": f"{CF}:textfield"}}
+        twin = {"id": "customfield_99999", "name": "Phase", "custom": True, "schema": {"custom": f"{CF}:textfield"}}
         fields = field_list() + [twin]
         trash(self.fake, fields=fields)
         result = self.run_discovery()
         self.assertFalse(result["ok"])
         self.assertIn("several custom fields", result["problems"][0])
 
-    def test_matching_ignores_case_and_surrounding_spaces(self):
-        fields = field_list()
-        fields[1]["name"] = "  PHASE "
-        trash(self.fake, fields=fields)
+    def test_the_name_must_match_exactly_nothing_close_counts(self):
+        """Any other name is simply a different field: no case folding, trimming or rename handling."""
+        for other in ("[OLD] Phase", "Jabberwocky", "phase", "PHASE", " Phase", "Phase ", "Phase (old)", IDS["Phase"]):
+            fields = field_list()
+            fields[1]["name"] = other  # same id and type, only the name differs
+            trash(self.fake, fields=fields)
+            result = self.run_discovery()
+            self.assertNotIn("Phase", result["fields"], other)
+            self.assertFalse(result["ok"], other)
+            self.assertIn("'Phase' does not exist", result["problems"][0], other)
+            self.fake.rules.clear()
+
+    def test_a_field_with_the_exact_name_is_found(self):
+        trash(self.fake)
         self.assertEqual(self.run_discovery()["fields"]["Phase"]["id"], IDS["Phase"])
+
+    def test_issue_type_names_ignore_case_and_only_case(self):
+        trash(self.fake, types=[{"id": "10000", "name": "EPIC"}, {"id": "10017", "name": "story"}])
+        result = self.run_discovery()
+        self.assertTrue(result["ok"], result["problems"])
+        self.assertEqual(result["projects"]["TRASH"]["issue_types"]["Epic"]["id"], "10000")  # the id is what is used later
+        self.assertEqual(result["projects"]["TRASH"]["issue_types"]["Story"]["id"], "10017")
+
+    def test_issue_type_names_are_not_trimmed_or_approximated(self):
+        for other in (" Epic", "Epic ", "Epics", "Epic (old)"):
+            self.fake.rules.clear()
+            trash(self.fake, types=[{"id": "10000", "name": other}, {"id": "10017", "name": "Story"}])
+            result = self.run_discovery()
+            self.assertFalse(result["ok"], other)
+            self.assertIn("issue type 'Epic' is not in this project", result["problems"][0], other)
+
+    def test_two_issue_types_that_differ_only_by_case_are_ambiguous(self):
+        trash(self.fake, types=[{"id": "10000", "name": "Epic"}, {"id": "10099", "name": "EPIC"}, {"id": "10017", "name": "Story"}])
+        result = self.run_discovery()
+        self.assertFalse(result["ok"])
+        self.assertIn("issue type 'Epic' is ambiguous", result["problems"][0])
+        self.assertNotIn("Epic", result["projects"]["TRASH"]["issue_types"])
 
     def test_resolve_field_ignores_non_custom_fields_with_the_same_name(self):
         res = resolve_field("Summary", {"type": f"{CF}:textfield"}, field_list())

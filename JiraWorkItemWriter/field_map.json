@@ -1,5 +1,5 @@
 {
-  "_comment": "Maps keys under jira_fields in the YAML to Jira field IDs. 'format' controls the wiki markup wrapper: plain, noformat ({noformat}...{noformat}) or monospace ({{...}}). IDs and formats were read from RTFD-12.xml.",
+  "_comment": "Maps keys under jira_fields in the YAML to Jira fields. 'format' controls the wiki markup wrapper: plain, noformat ({noformat}...{noformat}) or monospace ({{...}}). Custom fields carry NO Jira ids here: the ids come from the field check (field_ids.json), which finds each field by name from config.json. Only built-in Jira fields (summary, description, issuelinks) name their field here.",
   "fields": {
     "summary": {
       "jira_field": "summary",
@@ -10,19 +10,15 @@
       "format": "monospace"
     },
     "acceptance_criteria": {
-      "jira_field": "customfield_10074",
       "format": "noformat"
     },
     "implementation_prompt": {
-      "jira_field": "customfield_10075",
       "format": "noformat"
     },
     "technical_architectural_guardrails": {
-      "jira_field": "customfield_10140",
       "format": "noformat"
     },
     "unit_integration_test_specifications": {
-      "jira_field": "customfield_10141",
       "format": "noformat"
     }
   },

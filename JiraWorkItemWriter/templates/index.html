@@ -47,12 +47,13 @@
     <button id="generate" class="primary" type="button" disabled>Generate JSON</button>
     <p id="error" class="error" role="alert" hidden></p>
 
-    <p class="conn {{ 'bad' if writer_error else '' }}">
+    <p class="conn {{ 'bad' if (writer_error or map_error) else '' }}">
       {% if writer_error %}
         {{ writer_error }}
       {% else %}
         Sends through the Atlassian gateway.
       {% endif %}
+      {% if map_error %}{{ map_error }}{% endif %}
     </p>
   </section>
 

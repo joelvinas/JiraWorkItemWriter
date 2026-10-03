@@ -65,9 +65,16 @@ New `jira_client.py`, ported from the Checker's `Jira` and `JiraError`.
 **Live check (spike):** done on v3; see the results above.
 **Done when:** a script can list TRASH fields through the client as the writer.
 
-## Phase 3: Field discovery (rebuild `field_ids.json` with GET) (done)
+## Phase 3: Field discovery (check Jira, refresh `field_ids.json` with GET) (done)
 
-Built: `field_discovery.py` (`discover`, `write_cache`, `load_cache`, `ids_for`, plus the ported read helpers `context_covers`, `project_screens`, `screen_contents`, `create_meta`), the **Field check** page (`/fields`, `templates/fields.html`, `static/fields.js`), routes `POST /api/fields/rebuild` and `GET /api/fields/report`, `Settings.field_ids_path`, the reference file `tests/fixtures/field_ids.trash.json` (copied from the Checker), and tests: `tests/test_field_discovery.py` (35), `tests/test_app_fields.py` (13) and one live test.
+Built: `field_discovery.py` (`discover`, `write_cache`, `load_cache`, `ids_for`, plus the ported read helpers `context_covers`, `project_screens`, `screen_contents`, `create_meta`), the **Field check** page (`/fields`, `templates/fields.html`, `static/fields.js`), route `POST /api/fields/check`, `Settings.field_ids_path`, the reference file `tests/fixtures/field_ids.trash.json` (copied from the Checker), and tests: `tests/test_field_discovery.py` (35), `tests/test_app_fields.py` and `tests/test_app_generate.py`, and one live test.
+
+**Corrections after the first browser walkthrough** (the first version showed a saved report on load and needed a button labelled "Rebuild"):
+- **The answer always comes from Jira, never from a saved file.** The page runs the check automatically every time it opens; the button is "Check again" and says it is read-only. There is no saved-report endpoint and the page never displays a saved report as the status. Renaming a field in Jira now fails the next check even when `field_ids.json` exists; deleting or corrupting `field_ids.json` and `field_ids.report.json` changes nothing, they are rewritten by the next check. (Covered by tests that rename fields in the fake Jira between two checks.)
+- **`field_map.json` no longer holds Jira ids for custom fields.** Only the built-in fields (`summary`, `description`, `issuelinks`) name their Jira field there; custom fields get their ids from the field check by `yaml_key`, via `jira_payload.resolve_field_ids`. Generating a payload uses `field_ids.json` when present and **rebuilds it by running the check when it is missing**; if that fails it says why and guesses nothing. The old RTFD ids (`customfield_10074` etc.) are gone, so the existing Story-edit flow now targets TRASH's fields.
+- **A missing or broken `field_map.json` no longer crashes the site.** It is read on use; the Upload page and generate report it as a message, and the Field check page does not depend on it at all.
+- The list of fields the check looks for is `config.json` (`fields` and `projects`), not `field_map.json`.
+- **Names match exactly, and nothing else is a match.** A field is found only if its name equals the name in `config.json` character for character: no case folding, no trimming, no rename handling. `[OLD] Phase`, `phase`, `Phase ` and `Jabberwocky` are all simply not `Phase`, even if they carry the same Jira id. (The type must also match; a field with the exact name but a different type is reported as a type mismatch.) **Issue-type names are the one exception: they match case-insensitively, and only case.** A case-only difference cannot point at another type, so it is harmless; `" Epic"`, `"Epics"` and the like still do not match, and two issue types that differ only by case are reported as ambiguous. Phase 9 creates issues by the issue-type **id** the check resolved, not by the name typed in `config.json`, so a case difference never reaches Jira.
 
 Behaviour worth knowing:
 - Everything is a GET and runs on the writer credential. `discover(client, config, diagnose=...)`: `failures` (default) reads contexts and screens only to explain a field that is not creatable; `all` reads them for every field (for the Setup page, needs Administer Jira); `none` never does. Reads the writer cannot make are listed as "calls Jira refused" and show as `?`.
@@ -75,7 +82,7 @@ Behaviour worth knowing:
 - The Checker's creation logic (create field, add context, add to screen) is **not** in this module; it is Phase 4.
 - The "Setup page" link in messages points at the instructions page, which arrives in Phase 5; until then messages name `docs/support/SETUP-service-accounts.md`.
 
-**Live result (writer, TRASH):** the rebuilt `field_ids.json` is byte-identical to the saved copy (identical SHA-256), with no problems, no warnings and no refused calls. This was checked both by the live test and by calling the app's own `/api/fields/rebuild` endpoint.
+**Live result (writer, TRASH):** the rebuilt `field_ids.json` is byte-identical to the saved copy (identical SHA-256), with no problems, no warnings and no refused calls. This was checked both by the live test and by calling the app's own check endpoint. A second live run, after renaming six of the seven fields in Jira, found 1 of 7 and reported 6 problems without writing `field_ids.json`.
 
 New `field_discovery.py`, ported from `resolve_field`, `create_meta` and the read half of `process_project`. Read-only, writer credential.
 - `discover(client, config)` returns `{fields: {name: {id, type, status}}, projects: {key: {id, issue_types: {name: {id, fields, parent_available, other_required_on_create}}}}, problems, warnings}`.
@@ -149,7 +156,7 @@ New `store.py` (SQLite, git-ignored file).
 
 ## Phase 8: Field mapping per issue type
 
-- Replace hardcoded IDs in `field_map.json` with YAML key to `{layout}` only. IDs come from the Phase 3 cache via `yaml_key` and issue type. Add a `fields_for(issue_type)` helper.
+- `field_map.json` no longer holds custom-field ids (done in Phase 3); what remains is replacing its wiki `format` values with the `format` each field declares in `config.json`, and keying everything by issue type. IDs already come from the field check via `yaml_key` and issue type. Add a `fields_for(issue_type)` helper.
 - Epic fields: `summary`, `description`, `phase`, `document_section_reference`, `relative_complexity_note` (all pushed). Story fields: the four custom fields plus `summary`, `description`.
 - Use `adf.field_to_adf(text, format)` for every multi-line field, with the `format` each field declares in `config.json` (`text`, `gherkin`, `markdown`, `markdown-rendered`; see ADR decision 11). Descriptions use `text`. Single-line fields (`summary`, `phase`, `document_section_reference`) are plain strings. The wiki wrappers (`{noformat}`, `{{...}}`) are removed from `jira_payload.py`.
 - Already built and live-verified: `adf.py` (all four formats), `format` validation in `settings.py`, and the formats in `config.example.json`. Phase 8 only has to call them.
@@ -162,7 +169,7 @@ New `store.py` (SQLite, git-ignored file).
 
 Routes and UI.
 - Level selector (Epic or Story) at the top. Epic level: upload `epics.yaml` or a bare block; review one Epic at a time in a dropdown with status (not pushed, pushed as TRASH-n, text pending).
-- Gate before any push: run Phase 3 discovery results (cached, with a Refresh button); block with the reasons if a field is not creatable. Surface `other_required_on_create`.
+- Gate before any push: run the Phase 3 field check live against Jira (never from `field_ids.json`); block with the reasons if a field is not creatable. Surface `other_required_on_create`.
 - **Create one Epic:**
   1. Render its text with known keys, keep unresolved Epic references pending (Phase 7).
   2. Pre-check Jira for a duplicate (JQL on summary in the project) and the local map; stop and ask if found.
