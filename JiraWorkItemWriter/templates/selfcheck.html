@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Self-check</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body data-admin="{{ 'true' if admin_present else 'false' }}">
+
+<header class="masthead">
+  <h1>Self-check</h1>
+  <p>Is this installation ready, and can each account do its job? Everything here only reads; nothing in Jira is changed.</p>
+  {% with page="selfcheck" %}{% include "_nav.html" %}{% endwith %}
+</header>
+
+<main class="wide">
+  <div class="actions">
+    <button id="rerun" class="primary" type="button">Run the checks again</button>
+    <span id="state" class="hint"></span>
+  </div>
+
+  <h2 class="section">Installation</h2>
+  <p class="hint">Python, packages, config.json, field_map.json and the credential files. Works offline.</p>
+  <ul id="installation" class="checks"></ul>
+
+  <h2 class="section">Writer account</h2>
+  <p class="hint">Signs in as Story-Writer-Bot and asks Jira whether every configured field is ready to create issues with. This is the check that matters day to day.</p>
+  <ul id="writer" class="checks"></ul>
+
+  <h2 class="section">Admin account (optional)</h2>
+  <p class="hint">Signs in as Interim-Site-Admin, to see whether it is an administrator right now and what the Setup page could add. Only needed if you use Setup.</p>
+  <div class="actions">
+    <button id="runAdmin" class="ghost" type="button" {{ '' if admin_present else 'disabled' }}>Check admin access</button>
+  </div>
+  <ul id="admin" class="checks">
+    {% if not admin_present %}<li class="check-row skipped"><span class="badge">skipped</span> No .env.admin, so there is nothing to check. That is fine unless you want the Setup page.</li>{% endif %}
+  </ul>
+
+  <p class="hint">Creating anything in Jira is never part of a check. Do that on the <a href="/setup">Setup</a> page. Problems? See the <a href="/help/setup">Setup guide</a>.</p>
+</main>
+
+<script src="{{ url_for('static', filename='selfcheck.js') }}"></script>
+</body>
+</html>

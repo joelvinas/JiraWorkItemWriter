@@ -45,7 +45,10 @@ def _detail(resp: requests.Response) -> str:
     try:
         body = resp.json()
     except ValueError:
-        return resp.text[:200]
+        text = resp.text
+        if "<html" in text[:500].lower() or text.lstrip().startswith("<!"):
+            return "an HTML error page instead of JSON"  # for example when an account is switched off
+        return " ".join(text.split())[:200]
     if not isinstance(body, dict):
         return str(body)[:200]
     parts = list(body.get("errorMessages", [])) + [f"{k}: {v}" for k, v in body.get("errors", {}).items()]

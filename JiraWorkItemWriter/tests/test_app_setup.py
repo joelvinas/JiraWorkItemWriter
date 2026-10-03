@@ -184,6 +184,32 @@ class AdminNotInTheGroup(SetupApp):
         self.assertFalse(any(f["name"] == "Phase" for f in self.site.fields))
 
 
+class AdminSwitchedOff(SetupApp):
+    """Between setups the admin account is switched off. The page must say what to do, not dump Atlassian's HTML."""
+
+    def setUp(self):
+        super().setUp()
+        self.site.disabled_accounts.add(ADMIN_EMAIL)
+
+    def test_the_plan_explains_instead_of_dumping_an_error_page(self):
+        r = self.plan()
+        self.assertEqual(r.status_code, 502)
+        error = r.get_json()["error"]
+        self.assertIn("switched off", error)
+        self.assertIn("Setup guide", error)
+        for junk in ("<html", "<script", "contextPath", "(null)"):
+            self.assertNotIn(junk, r.get_data(as_text=True))
+
+    def test_apply_explains_too_and_creates_nothing(self):
+        r = self.apply(["field:Phase"])
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("switched off", r.get_json()["error"])
+        self.assertEqual(self.site.posts(), [])
+
+    def test_the_writer_side_keeps_working(self):
+        self.assertEqual(self.client.post("/api/fields/check", json={}).status_code, 200)
+
+
 class OtherPagesNeverUseTheAdminAccount(SetupApp):
     def test_the_field_check_uses_only_the_writer(self):
         self.client.post("/api/fields/check", json={})

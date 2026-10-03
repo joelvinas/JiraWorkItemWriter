@@ -1,0 +1,9 @@
+{#- Shared navigation. Include with: {% with page="fields" %}{% include "_nav.html" %}{% endwith %} -#}
+{% set links = [("upload", "/", "Upload"), ("fields", "/fields", "Field check"), ("setup", "/setup", "Setup"),
+                ("selfcheck", "/selfcheck", "Self-check"), ("guide", "/help/setup", "Setup guide")] %}
+<p class="nav">
+  {%- for key, href, label in links -%}
+    {%- if key == page %}{{ label }}{% else %}<a href="{{ href }}">{{ label }}</a>{% endif -%}
+    {%- if not loop.last %} &middot; {% endif -%}
+  {%- endfor -%}
+</p>

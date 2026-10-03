@@ -31,6 +31,7 @@ class JiraSite:
         # while GET /field/search (admin only) lists it at once.
         self.list_hides_new_fields = list_hides_new_fields
         self.hidden_from_list: set[str] = set()
+        self.disabled_accounts: set[str] = set()  # accounts that are switched off entirely
         self.fields = [{"id": fid, "name": name, "custom": False} for fid, name in SYSTEM]
         self.contexts: dict[str, list[dict]] = {}
         self.types = [{"id": "10000", "name": "Epic"}, {"id": "10017", "name": "Story"}, {"id": "10018", "name": "Bug"}]
@@ -62,9 +63,12 @@ class JiraSite:
         return next(f["id"] for f in self.fields if f["name"] == name)
 
     # ------------------------------------------------------------------ who is calling
+    @staticmethod
+    def _caller(rec):
+        return base64.b64decode((rec["auth"] or "Basic ").split(" ", 1)[1]).decode().split(":", 1)[0]
+
     def _is_admin(self, rec):
-        user = base64.b64decode((rec["auth"] or "Basic ").split(" ", 1)[1]).decode().split(":", 1)[0]
-        return user == ADMIN_EMAIL and self.admin_enabled
+        return self._caller(rec) == ADMIN_EMAIL and self.admin_enabled
 
     @staticmethod
     def _forbidden():
@@ -96,6 +100,9 @@ class JiraSite:
     def _route(self, rec):
         method, rest = rec["method"], rec["rest"]
         self.log.append((method, rest))
+        if self._caller(rec) in self.disabled_accounts:
+            # What Atlassian answers for an account that is switched off: an HTML page, not JSON.
+            return 403, "<html><head><title> (null)</title></head><body><script>var contextPath = '';</script></body></html>"
         path = rest.removeprefix("3/")
         admin = self._is_admin(rec)
         m = re.fullmatch
@@ -105,6 +112,9 @@ class JiraSite:
                 return 200, [f for f in self.fields if f["id"] not in self.hidden_from_list]
             if path == "mypermissions":
                 return 200, {"permissions": {"ADMINISTER": {"havePermission": admin}}}
+            if path == "myself":
+                name = "Interim Site Admin" if self._caller(rec) == ADMIN_EMAIL else "Story-Writer-Bot"
+                return 200, {"displayName": name, "accountType": "app"}
             if path == "project/search":
                 return 200, {"values": [{"key": "TRASH"}], "total": 1}
             if path == "project/TRASH":
@@ -185,6 +195,17 @@ class JiraSite:
     @property
     def gateway(self):
         return self.fake.gateway
+
+
+def complete_site(**kw):
+    """A project where every field config.json declares exists, has a context and is on its screens."""
+    site = JiraSite(**kw)
+    for name, type_name, sid in [("Phase", "textfield", 21), ("Document Section Reference", "textfield", 21),
+                                 ("Relative Complexity Note", "textarea", 21), ("Acceptance Criteria", "textarea", 19),
+                                 ("Implementation Prompt", "textarea", 19), ("Technical & Architectural Guardrails", "textarea", 19),
+                                 ("Unit & Integration Test Specifications", "textarea", 19)]:
+        site.add_field(name, f"{CF}:{type_name}", on_screens=(sid,))
+    return site
 
 
 def the_users_site(**kw):

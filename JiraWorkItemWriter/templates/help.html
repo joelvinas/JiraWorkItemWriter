@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup guide</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+
+<header class="masthead">
+  <h1>Setup guide</h1>
+  <p>How to create the two Jira service accounts and their credentials, and how to check they work. This page shows docs/support/SETUP-service-accounts.md.</p>
+  {% with page="guide" %}{% include "_nav.html" %}{% endwith %}
+</header>
+
+<main class="wide">
+  {% if missing %}
+    <p class="conn bad">The guide file docs/support/SETUP-service-accounts.md is missing from this installation.</p>
+  {% else %}
+    {% if toc %}
+      <nav class="doc-toc" aria-label="On this page">
+        <strong>On this page</strong>
+        <ul>
+          {% for item in toc %}<li><a href="#{{ item.id }}">{{ item.name }}</a></li>{% endfor %}
+        </ul>
+      </nav>
+    {% endif %}
+    <article class="doc">{{ body|safe }}</article>
+  {% endif %}
+</main>
+
+</body>
+</html>

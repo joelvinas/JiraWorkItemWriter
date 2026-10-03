@@ -265,3 +265,29 @@ dialog p { margin: 0 0 1.2rem; color: var(--muted); overflow-wrap: anywhere; }
 /* ---- setup page ---- */
 .actions-list { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.5rem; }
 .warnings-box { padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
+
+/* ---- setup guide and self-check ---- */
+.doc { max-width: 78ch; line-height: 1.6; }
+.doc h1 { display: none; } /* the page already has its own title */
+.doc h2 { margin: 2.2rem 0 0.6rem; font: 600 1.35rem/1.25 var(--serif); }
+.doc h3 { margin: 1.5rem 0 0.4rem; font-size: 1.05rem; }
+.doc code { font-family: var(--mono); font-size: 0.9em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0.05em 0.3em; }
+.doc pre { overflow-x: auto; padding: 0.8rem 1rem; background: var(--slip); color: var(--slip-text); border-radius: 6px; }
+.doc pre code { background: none; border: 0; padding: 0; color: inherit; }
+.doc blockquote { margin: 1rem 0; padding: 0.5rem 1rem; border-left: 4px solid var(--viridian); background: var(--surface); }
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: 2rem 0; }
+.doc a { color: var(--viridian-deep); }
+.doc-table { overflow-x: auto; margin: 1rem 0; }
+.doc table { border-collapse: collapse; min-width: 100%; font-size: 0.92rem; }
+.doc th, .doc td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.doc th { background: var(--surface); }
+.doc-toc { max-width: 78ch; margin: 0 0 1.5rem; padding: 0.8rem 1rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.doc-toc ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+.doc-toc a { color: var(--viridian-deep); }
+.checks { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.4rem; }
+.check-row { padding: 0.5rem 0.7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.check-row .badge { display: inline-block; min-width: 4.5rem; padding: 0 0.4rem; margin-right: 0.3rem; border-radius: 4px; font: 600 0.75rem/1.6 var(--sans); text-align: center; text-transform: uppercase; }
+.check-row.ok .badge { background: var(--good-bg); color: var(--viridian-deep); }
+.check-row.warn .badge { background: var(--warn-bg); color: var(--warn-ink); }
+.check-row.fail .badge { background: var(--bad-bg); color: var(--bad); }
+.check-row.skipped .badge { background: var(--paper); color: var(--muted); }

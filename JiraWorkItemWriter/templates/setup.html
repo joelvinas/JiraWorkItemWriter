@@ -11,14 +11,14 @@
 <header class="masthead">
   <h1>Setup</h1>
   <p>Create the custom fields that config.json declares, using the Interim-Site-Admin service account. Setup only adds: it never deletes, hides, renames or narrows anything in Jira.</p>
-  <p class="nav"><a href="/">Upload</a> &middot; <a href="/fields">Field check</a> &middot; Setup</p>
+  {% with page="setup" %}{% include "_nav.html" %}{% endwith %}
 </header>
 
 <main class="wide">
   {% if not admin_present %}
     <p class="conn bad">
       {% if admin_error %}{{ admin_error }}{% else %}Setup needs .env.admin, the Interim-Site-Admin service account.{% endif %}
-      See docs/support/SETUP-service-accounts.md. Nothing else in the app needs it: the Field check and Upload pages run as the writer account.
+      See the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md). Nothing else in the app needs it: the Field check and Upload pages run as the writer account.
     </p>
   {% else %}
     <div class="actions">
@@ -56,7 +56,7 @@
     <p id="writerCheck" class="note" hidden></p>
   {% endif %}
 
-  <p class="hint">Interim-Site-Admin must be in the Jira administrators group while Setup changes things. Add it for the setup and remove it afterwards; see docs/support/SETUP-service-accounts.md.</p>
+  <p class="hint">Interim-Site-Admin must be in the Jira administrators group while Setup changes things. Add it for the setup and remove it afterwards; see the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md).</p>
 </main>
 
 <dialog id="confirm">

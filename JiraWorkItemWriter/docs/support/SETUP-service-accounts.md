@@ -2,12 +2,14 @@
 
 This guide walks you through creating the two Atlassian **service accounts** the tool uses, giving each an **API token**, and putting those credentials in `.env.admin` and `.env.writer`.
 
-| Account | Purpose | Credentials file | Runs |
+| Account | Purpose | Credentials file | Used by |
 |---|---|---|---|
-| **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | `Test_1.bat`, `Test_2.bat` |
-| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | `Test_3.bat`, the writer script |
+| **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | The **Setup** page only |
+| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Upload** and **Field check** pages |
 
 Two accounts keep the powerful credential separate from the everyday one. The admin account is switched on only for setup and management. If the writer's token ever leaks, it can create issues but cannot change your site's configuration.
+
+**The admin account is optional.** You only need it if you want the Setup page to create the custom fields for you. Without it, create the fields by hand in Jira (the Field check page lists exactly which ones are missing) and use only the writer account.
 
 ---
 
@@ -63,7 +65,7 @@ An API token can never do more than the account behind it. Service accounts are 
 
 ### Interim-Site-Admin: site administrator access
 
-Creating fields, contexts and screen placements needs Jira's global **Administer Jira** permission. Grant it by adding the account to your site's Jira administrators group (named like `jira-admins-your-site`):
+Creating fields, contexts and screen placements needs Jira's global **Administer Jira** permission. **Only do this if you want the Setup page to create fields for you**, and only for as long as Setup is running. Grant it by adding the account to your site's Jira administrators group (named like `jira-admins-your-site`):
 
 - From the service account: select the **more actions (•••)** menu, then **Add to group**, or
 - From the group's page, select **Add members** and choose the service account.
@@ -133,14 +135,14 @@ If a call fails with `401 ... scope does not match`, the token is missing a scop
 
 ## Step 5: Fill in `.env.admin` and `.env.writer`
 
-Start from the example file, once for each account. In a Windows terminal in the tool's folder:
+Start from the example file. `install.bat` already creates `.env.writer` from it the first time it runs. To make the admin file too (optional, see above), in a Windows terminal in the tool's folder:
 
 ```
 copy .env.example .env.admin
 copy .env.example .env.writer
 ```
 
-Edit each file so it contains exactly these three lines, using that account's own values:
+(Skip the second line if `.env.writer` already exists.) Edit each file so it contains these three lines, using that account's own values:
 
 **`.env.admin`**
 
@@ -163,7 +165,7 @@ Rules that avoid the usual problems:
 - **Use each account's own email and token.** The email must be the service account's `@serviceaccount.atlassian.com` address, and the token must be the one created for that same account. Mixing them gives `401` errors.
 - **No spaces around `=`.** Write `JIRA_EMAIL=bot@...`, not `JIRA_EMAIL = bot@...`.
 - **No quotes needed.** Add quotes only if a value contains a space or a `#`.
-- **Remove or comment out the example's other options.** If `JIRA_CLIENT_ID` and `JIRA_CLIENT_SECRET` are present, the tool uses OAuth instead and ignores the token. If it prints a note saying `JIRA_API_TOKEN` is being ignored, that is why.
+- **Remove or comment out any `JIRA_CLIENT_ID` and `JIRA_CLIENT_SECRET` lines.** This app does not use OAuth: it always uses the API token, and it warns you if those lines are present.
 - **`JIRA_BASE_URL` is not needed** when `JIRA_CLOUD_ID` is set.
 - **Save as plain UTF-8 without a BOM.** VS Code's default is fine. Notepad's "UTF-8 with BOM" can make the first line unreadable, and the tool reports `JIRA_EMAIL` as missing even though it is visibly there.
 - **Never commit these files or paste the tokens into chat, email or tickets.**
@@ -174,33 +176,33 @@ How authentication works: the tool sends the service account's email and token u
 
 ## Step 6: Verify the credentials
 
-1. Make sure the Python environment is installed (`install.bat`).
-2. In `config.json`, set `projects` to your project key.
-3. Double-click `Test_1.bat`. It runs read-only as the admin account.
+1. Run `install.bat` once. It creates the Python environment, installs the packages, and creates `.env.writer` and `config.json` from their examples if they do not exist. Then run `start.bat` and open the app.
+2. In `config.json`, replace `YOURPROJECTKEY` with your project key (and set `site` to your Jira address, so the app can link to issues).
+3. Open the **Self-check** page. It runs these checks:
 
-A working setup starts with two lines like these:
+| Check | What it tells you | Needs |
+|---|---|---|
+| **Installation** | Python and packages are present, `config.json`, `field_map.json` and the credential files are complete and valid | Nothing; runs offline |
+| **Writer account** | The writer can sign in, and **every configured field is ready for it to create issues** (this is the check that matters day to day) | `.env.writer` |
+| **Admin account** (optional) | The admin can sign in, whether it is in the administrators group right now, and how many items Setup could add | `.env.admin` |
 
-```
-Auth: API token via api.atlassian.com gateway, as interim-site-admin-xxxxxxxxxx@serviceaccount.atlassian.com
-Authenticated as: Interim Site Admin (app)
-```
+A working account shows a line like `Authenticated as: Story-Writer-Bot (app)`. If you see `Authenticated as: unknown`, only the optional `read:jira-user` scope is missing, and nothing else is affected. The writer's check ends with every configured field ready. Refused calls for contexts and screens are expected for the writer, because it is not an administrator.
 
-Check that the email on the first line is the one you intended. If you see `Authenticated as: unknown`, only the optional `read:jira-user` scope is missing, and nothing else is affected.
+To create any missing fields, open the **Setup** page (see "Setup" below), then run the Self-check again.
 
-A fully working admin run ends with no "Calls Jira refused" section.
+## Setup (optional): let the app create the fields
 
-Run order:
-
-1. `Test_1.bat` (admin, read-only)
-2. `Test_2.bat` (admin, creates missing fields and asks about each screen change)
-3. `Test_3.bat` (writer, read-only). An exit code of **0** means the writer can create issues with every configured field. Refused calls for contexts and screens are expected here, because the writer is not an administrator.
+1. In Jira, add Interim-Site-Admin to the administrators group (Step 3).
+2. Open the **Setup** page. It reads Jira and lists what is missing. Nothing is ticked for you.
+3. Tick what you want and apply. Fields (and contexts) first, then screens. A screen shared with other issue types is flagged before anything is added. Setup only adds; it never deletes or renames anything. It may need more than one round, because screens depend on the fields existing.
+4. When Setup says everything is in place and the writer's check passes, **remove Interim-Site-Admin from the administrators group.**
 
 ---
 
 ## Day-to-day care
 
 - **Remove admin access when you are done.** Take Interim-Site-Admin out of the Jira administrators group after setup. Add it back only when you need to change the configuration.
-- **Rotate before expiry.** Tokens expire (maximum 365 days). Put a reminder in your calendar. To rotate: create a new token on the same service account, update the `.env` file, confirm the tests pass, then revoke the old token.
+- **Rotate before expiry.** Tokens expire (maximum 365 days). Put a reminder in your calendar. To rotate: create a new token on the same service account, update the `.env` file, confirm the Self-check passes, then revoke the old token.
 - **To revoke a token:** admin.atlassian.com → **Directory → Service accounts** → the account → **Credentials → Revoke**. Revocation can take up to 10 minutes.
 - **See which tokens exist:** on the service accounts list, use **more actions (•••) → View API tokens** to see creation dates, expiry dates and when each was last used.
 - **If a token leaks:** revoke it immediately and create a new one.
@@ -211,16 +213,18 @@ Run order:
 
 | What you see | Likely cause | What to do |
 |---|---|---|
-| `Credentials file not found: .env.admin` | File missing, misnamed, or the script ran from another folder | Check the name and location. The `.bat` files switch to their own folder |
-| `Missing from .env: JIRA_EMAIL` (but it is there) | File saved with a BOM, or a typo in the key | Re-save as UTF-8 without BOM; check the spelling |
-| `Jira rejected a request: GET /field -> 401` | Wrong email or token, token expired or revoked, or mismatched account | Check the email and token pair. Create a new token if unsure |
+| `Credentials file not found: .env.writer` (or `.env.admin`) | File missing or misnamed | Check the name and location. The app reads these files from its own folder |
+| `Missing from .env.writer: JIRA_EMAIL` (but it is there) | A typo in the key, or a stray character before it | Check the spelling and that there are no spaces around `=`. (A BOM at the start of the file is tolerated) |
+| `Jira refused the request: GET /field -> 401` | Wrong email or token, token expired or revoked, or mismatched account | Check the email and token pair. Create a new token if unsure |
 | `404 Not Found` on the first calls | Cloud ID is wrong, often the organization ID | Redo Step 1 and use the `cloudId` from `_edge/tenant_info` |
 | `Authenticated as: unknown (GET /myself -> 401)` | Token lacks `read:jira-user` | Harmless. Ignore it, or use a new token that includes it |
 | `401 Unauthorized; scope does not match` in the refused-calls list | The token lacks a scope for that endpoint | Create a new token with the missing scope. Scopes cannot be edited |
-| `403 Only Jira administrators can ...` | The account is not a Jira administrator | Add the admin account to the administrators group (Step 3) and wait a few minutes |
+| `403 Only Jira administrators can ...`, or Setup says the account is "not a Jira administrator right now" | The admin account is not in the administrators group | Add the admin account to the administrators group (Step 3), wait a few minutes, and press **Read Jira again** |
 | `cannot read project (... 404 ...)` and a list of projects | Wrong project key, or the account cannot see that project | Compare the key with the list printed. Add the account to the project |
-| `create_failed 403` for a field | Admin token or permission is incomplete | Check the admin account's group and scopes |
-| `Test_3` fails but `Test_2` passed | The writer lacks a project permission, such as Create Issues | Use the Permission Helper (Step 3) for the writer |
+| `FAILED: field:...` on the Setup page with a 403 | Admin token or permission is incomplete | Check the admin account's group and scopes |
+| Setup succeeded, but the writer's check fails | The writer lacks a project permission, such as Create Issues, or the field is not on the create screen | Use the Permission Helper (Step 3) for the writer, and check the Setup page has nothing left to add |
+| A field Setup just created is reported as missing | Jira's plain field list is cached and can lag behind a new field (in our run it listed the fields once they were on screens) | Finish Setup (screens), then check again. Setup itself looks fields up by name from two sources, so it will not create duplicates |
+| A field you renamed in Jira is reported as missing | Field names must match `config.json` exactly: no case changes, no extra spaces or prefixes | Rename it back, or change the name in `config.json` |
 | Fields appear on issue types you did not intend | New fields get a global context, and screens can be shared | See the tool's notes on field schemes and "Available on" in the space's Fields settings |
 
 ---

@@ -1,0 +1,261 @@
+"""The setup guide page, the self-check page and its endpoints."""
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import app as app_module  # noqa: E402
+from fake_jira import CLOUD_ID  # noqa: E402
+from fake_site import ADMIN_EMAIL, WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
+from settings import Settings  # noqa: E402
+from test_field_discovery import trash_config  # noqa: E402
+
+GUIDE = ROOT / "docs" / "support" / "SETUP-service-accounts.md"
+ADMIN_TOKEN, WRITER_TOKEN = "s3cret-admin-token", "s3cret-writer-token"
+
+
+class Guide(unittest.TestCase):
+    def setUp(self):
+        self.client = app_module.app.test_client()
+
+    def test_the_guide_page_renders_the_file(self):
+        r = self.client.get("/help/setup")
+        self.assertEqual(r.status_code, 200)
+        page = r.get_data(as_text=True)
+        self.assertIn("Setting up the Jira service accounts", GUIDE.read_text(encoding="utf-8"))  # the source is the one file
+        for heading in ("Before you start", "Step 1: Find your site", "Step 6: Verify the credentials", "Troubleshooting"):
+            self.assertIn(heading, page)
+        self.assertIn("<table>", page)
+        self.assertIn("<pre><code>", page)
+
+    def test_the_page_has_a_contents_list_that_links_to_real_sections(self):
+        page = self.client.get("/help/setup").get_data(as_text=True)
+        links = re.findall(r'<li><a href="#([^"]+)">', page)
+        self.assertGreaterEqual(len(links), 8)
+        for anchor in links:
+            self.assertIn(f'id="{anchor}"', page)
+
+    def test_external_links_open_safely_in_a_new_tab(self):
+        page = self.client.get("/help/setup").get_data(as_text=True)
+        for tag in re.findall(r'<a href="https?://[^>]+>', page):
+            self.assertIn('rel="noopener noreferrer"', tag)
+            self.assertIn('target="_blank"', tag)
+
+    def test_the_guide_no_longer_sends_anyone_to_the_retired_bat_files(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        for retired in ("Test_1.bat", "Test_2.bat", "Test_3.bat", "check_jira_fields"):
+            self.assertNotIn(retired, text)
+
+    def test_the_guide_describes_the_pages_that_exist(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        for page in ("Self-check", "Setup", "Field check", "Upload"):
+            self.assertIn(page, text)
+        self.assertIn("optional", text.lower())  # the admin account is optional
+
+    def test_the_guide_does_not_contain_a_real_looking_secret(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        self.assertNotRegex(text, r"ATATT[A-Za-z0-9_\-]{20,}")  # Atlassian API token prefix
+
+    def test_a_missing_guide_is_a_readable_404(self):
+        saved = app_module.GUIDE_PATH
+        app_module.GUIDE_PATH = ROOT / "docs" / "support" / "nope.md"
+        self.addCleanup(setattr, app_module, "GUIDE_PATH", saved)
+        r = self.client.get("/help/setup")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("SETUP-service-accounts.md", r.get_data(as_text=True))
+
+    def test_every_page_links_to_every_other(self):
+        for url in ("/", "/fields", "/setup", "/selfcheck", "/help/setup"):
+            page = self.client.get(url).get_data(as_text=True)
+            for target in ("/", "/fields", "/setup", "/selfcheck", "/help/setup"):
+                if target != url:
+                    self.assertIn(f'href="{target}"', page, f"{url} should link to {target}")
+
+
+class SelfCheckApp(unittest.TestCase):
+    def open(self, site, admin_file=True):
+        site.__enter__()
+        self.addCleanup(site.__exit__)
+        self.site = site
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        (self.dir / ".env.writer").write_text(
+            f"JIRA_EMAIL={WRITER_EMAIL}\nJIRA_API_TOKEN={WRITER_TOKEN}\nJIRA_CLOUD_ID={CLOUD_ID}\n", encoding="utf-8")
+        if admin_file:
+            (self.dir / ".env.admin").write_text(
+                f"JIRA_EMAIL={ADMIN_EMAIL}\nJIRA_API_TOKEN={ADMIN_TOKEN}\nJIRA_CLOUD_ID={CLOUD_ID}\n", encoding="utf-8")
+        (self.dir / "config.json").write_text(json.dumps(trash_config()), encoding="utf-8")
+        self._saved = app_module.settings
+        app_module.settings = Settings(self.dir, gateway=site.gateway)
+        self.addCleanup(setattr, app_module, "settings", self._saved)
+        self.client = app_module.app.test_client()
+
+    def run_check(self, which):
+        r = self.client.post(f"/api/selfcheck/{which}", json={})
+        self.assertEqual(r.status_code, 200)
+        return {c["id"]: c for c in r.get_json()["checks"]}
+
+    def assert_no_secrets(self, text):
+        for secret in (ADMIN_TOKEN, WRITER_TOKEN, ADMIN_EMAIL, WRITER_EMAIL, CLOUD_ID):
+            self.assertNotIn(secret, text)
+
+
+class Page(SelfCheckApp):
+    def test_page_renders_without_secrets_and_without_calling_jira(self):
+        self.open(complete_site())
+        page = self.client.get("/selfcheck").get_data(as_text=True)
+        self.assertIn("Self-check", page)
+        self.assert_no_secrets(page)
+        self.assertEqual(self.site.fake.requests, [])  # the page's script makes the checks, the server render does not
+
+    def test_the_admin_button_is_disabled_without_an_admin_file(self):
+        self.open(complete_site(), admin_file=False)
+        page = self.client.get("/selfcheck").get_data(as_text=True)
+        self.assertIn("No .env.admin", page)
+        self.assertRegex(page, r'id="runAdmin"[^>]*disabled')
+
+    def test_the_script_runs_installation_and_writer_on_load_but_admin_only_on_a_click(self):
+        script = (ROOT / "static" / "selfcheck.js").read_text(encoding="utf-8")
+        self.assertIn('run("/api/selfcheck/installation"', script)
+        self.assertIn('run("/api/selfcheck/writer"', script)
+        self.assertIn("runAll();", script)
+        self.assertEqual(script.count("/api/selfcheck/admin"), 1)  # only in the button handler
+
+
+class Installation(SelfCheckApp):
+    def test_installation_check_over_http(self):
+        self.open(complete_site())
+        r = self.client.post("/api/selfcheck/installation", json={})
+        data = r.get_json()
+        self.assertEqual(data["status"], "ok", data)
+        self.assertEqual(self.site.fake.requests, [])  # offline
+        self.assert_no_secrets(r.get_data(as_text=True))
+
+
+class Writer(SelfCheckApp):
+    def test_a_ready_writer_passes(self):
+        self.open(complete_site())
+        checks = self.run_check("writer")
+        self.assertEqual(checks["writer-signin"]["status"], "ok")
+        self.assertIn("Story-Writer-Bot (app)", checks["writer-signin"]["message"])
+        self.assertEqual(checks["writer-fields"]["status"], "ok")
+
+    def test_a_writer_that_cannot_use_the_fields_fails_and_says_which(self):
+        self.open(the_users_site())
+        checks = self.run_check("writer")
+        self.assertEqual(checks["writer-fields"]["status"], "fail")
+        self.assertIn("'Phase' does not exist", checks["writer-fields"]["message"])
+
+    def test_it_only_reads_and_uses_only_the_writer_account(self):
+        self.open(complete_site())
+        self.run_check("writer")
+        self.assertEqual(self.site.methods_used(), {"GET"})
+        users = {r["auth"] for r in self.site.fake.requests}
+        self.assertEqual(len(users), 1)  # one account throughout
+
+    def test_it_refreshes_the_cache_like_the_field_check(self):
+        self.open(complete_site())
+        self.run_check("writer")
+        self.assertTrue((self.dir / "field_ids.json").is_file())
+
+    def test_without_the_writer_file_it_names_it_and_calls_nothing(self):
+        self.open(complete_site())
+        (self.dir / ".env.writer").unlink()
+        checks = self.run_check("writer")
+        self.assertEqual(checks["writer-file"]["status"], "fail")
+        self.assertIn(".env.writer", checks["writer-file"]["message"])
+        self.assertEqual(self.site.fake.requests, [])
+
+    def test_an_unreachable_jira_fails_cleanly_without_secrets(self):
+        self.open(complete_site())
+        app_module.settings = Settings(self.dir, gateway="http://127.0.0.1:9/ex/jira")
+        r = self.client.post("/api/selfcheck/writer", json={})
+        self.assertIn("Could not reach Jira", r.get_json()["checks"][0]["message"])
+        self.assert_no_secrets(r.get_data(as_text=True))
+
+    def test_a_refused_sign_in_is_reported(self):
+        self.open(complete_site())
+        self.site.fake.rules.insert(0, {"method": "GET", "prefix": "3/field", "used": 0,
+                                        "responses": [(401, {"message": "Unauthorized; scope does not match"})]})
+        message = self.client.post("/api/selfcheck/writer", json={}).get_json()["checks"][0]["message"]
+        self.assertIn("401", message)
+
+
+class Admin(SelfCheckApp):
+    def test_skipped_without_an_admin_file(self):
+        self.open(complete_site(), admin_file=False)
+        checks = self.run_check("admin")
+        self.assertEqual(checks["admin-signin"]["status"], "skipped")
+        self.assertEqual(self.site.fake.requests, [])
+
+    def test_an_administrator_with_everything_in_place(self):
+        self.open(complete_site())
+        checks = self.run_check("admin")
+        self.assertEqual(checks["admin-signin"]["status"], "ok")
+        self.assertIn("Interim Site Admin (app)", checks["admin-signin"]["message"])
+        self.assertEqual(checks["admin-group"]["status"], "ok")
+        self.assertEqual(checks["admin-todo"]["status"], "ok")
+
+    def test_not_in_the_administrators_group_warns_and_does_not_fail(self):
+        self.open(complete_site(admin_enabled=False))
+        checks = self.run_check("admin")
+        self.assertEqual(checks["admin-group"]["status"], "warn")
+        self.assertIn("only while Setup runs", checks["admin-group"]["message"])
+
+    def test_pending_setup_is_pointed_at(self):
+        self.open(the_users_site())
+        checks = self.run_check("admin")
+        self.assertEqual(checks["admin-todo"]["status"], "warn")
+        self.assertIn("6 items", checks["admin-todo"]["message"])
+
+    def test_it_never_changes_anything(self):
+        self.open(the_users_site())
+        self.run_check("admin")
+        self.assertEqual(self.site.methods_used(), {"GET"})
+
+    def test_an_incomplete_admin_file_is_a_failed_check_not_a_crash(self):
+        self.open(complete_site())
+        (self.dir / ".env.admin").write_text("JIRA_EMAIL=a@b.c\n", encoding="utf-8")
+        checks = self.run_check("admin")
+        self.assertEqual(checks["admin-file"]["status"], "fail")
+        self.assertIn("JIRA_API_TOKEN", checks["admin-file"]["message"])
+
+    def test_no_secrets_in_the_response(self):
+        self.open(the_users_site())
+        r = self.client.post("/api/selfcheck/admin", json={})
+        self.assert_no_secrets(r.get_data(as_text=True))
+
+    def test_a_switched_off_admin_account_is_a_warning_with_a_clean_message(self):
+        """Seen live: Atlassian answers a disabled account with an HTML page. That must not leak into the message."""
+        self.open(complete_site())
+        self.site.disabled_accounts.add(ADMIN_EMAIL)
+        r = self.client.post("/api/selfcheck/admin", json={})
+        (check,) = r.get_json()["checks"]
+        self.assertEqual((check["id"], check["status"]), ("admin-signin", "warn"))
+        self.assertIn("403", check["message"])
+        self.assertIn("switched off", check["message"])
+        for junk in ("<html", "<script", "contextPath", "(null)"):
+            self.assertNotIn(junk, r.get_data(as_text=True))
+
+
+class WriterRefused(SelfCheckApp):
+    def test_a_switched_off_writer_account_is_a_failure_with_a_clean_message(self):
+        self.open(complete_site())
+        self.site.disabled_accounts.add(WRITER_EMAIL)
+        r = self.client.post("/api/selfcheck/writer", json={})
+        (check,) = r.get_json()["checks"]
+        self.assertEqual((check["id"], check["status"]), ("writer-signin", "fail"))
+        self.assertIn("disabled", check["message"])
+        self.assertNotIn("<html", r.get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

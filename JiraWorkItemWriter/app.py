@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
+import markdown
 import requests
 from flask import Flask, jsonify, render_template, request
 
+import selfcheck
 from field_discovery import discover, ids_for, load_cache, write_cache
 from field_setup import apply as setup_apply
 from field_setup import plan as setup_plan
@@ -25,6 +28,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # Credentials come from .env.writer (see settings.py). Tests replace this object.
 settings = Settings(BASE_DIR)
 FIELD_MAP_PATH = BASE_DIR / "field_map.json"
+GUIDE_PATH = BASE_DIR / "docs" / "support" / "SETUP-service-accounts.md"
 STORY_ISSUE_TYPE = "Story"
 
 app = Flask(__name__)
@@ -121,6 +125,99 @@ def fields_check():
     return jsonify(ok=True, result=result, cache_written=written)
 
 
+def render_guide() -> tuple[str, list[dict]]:
+    """The setup guide as HTML plus a list of its sections. The source is the one fixed, trusted file in the repo."""
+    md = markdown.Markdown(extensions=["tables", "fenced_code", "toc"])
+    body = md.convert(GUIDE_PATH.read_text(encoding="utf-8"))
+
+    def sections(tokens):
+        for token in tokens:
+            if token["level"] == 2:
+                yield {"id": token["id"], "name": token["name"]}
+            yield from sections(token.get("children", []))
+
+    body = re.sub(r'<a href="(https?://[^"]+)"', r'<a href="\1" target="_blank" rel="noopener noreferrer"', body)
+    body = body.replace("<table>", '<div class="doc-table"><table>').replace("</table>", "</table></div>")
+    return body, list(sections(md.toc_tokens))
+
+
+@app.get("/help/setup")
+def help_setup():
+    try:
+        body, toc = render_guide()
+    except OSError:
+        return render_template("help.html", missing=True), 404
+    return render_template("help.html", missing=False, body=body, toc=toc)
+
+
+@app.get("/selfcheck")
+def selfcheck_page():
+    return render_template("selfcheck.html", admin_present=settings.status()["admin_present"])
+
+
+@app.post("/api/selfcheck/installation")
+def selfcheck_installation():
+    checks = selfcheck.installation(settings, FIELD_MAP_PATH, GUIDE_PATH)
+    return jsonify(ok=True, status=selfcheck.overall(checks), checks=checks)
+
+
+@app.post("/api/selfcheck/writer")
+def selfcheck_writer():
+    """Can the writer sign in, and is every configured field ready for it? Read-only."""
+    try:
+        config = settings.config()
+        creds = settings.writer()
+    except SettingsError as exc:
+        return jsonify(ok=True, checks=selfcheck.failure("writer-file", "Writer credentials", str(exc)))
+    try:
+        with JiraClient(creds, gateway=settings.gateway) as client:
+            identity = client.whoami()
+            result = discover(client, config)
+        write_cache(result, settings.field_ids_path)  # the same by-product as the Field check
+    except JiraError as exc:
+        if exc.forbidden:
+            return jsonify(ok=True, checks=selfcheck.refused("writer", exc))
+        return jsonify(ok=True, checks=selfcheck.failure("writer-signin", "Writer signs in", f"Jira refused the request: {exc}"))
+    except requests.RequestException as exc:
+        return jsonify(ok=True, checks=selfcheck.failure("writer-signin", "Writer signs in", f"Could not reach Jira ({exc.__class__.__name__})."))
+    checks = selfcheck.writer_result(identity, result)
+    return jsonify(ok=True, status=selfcheck.overall(checks), checks=checks)
+
+
+@app.post("/api/selfcheck/admin")
+def selfcheck_admin():
+    """Can the admin account sign in, is it an administrator right now, and what could Setup add? Read-only."""
+    try:
+        creds = settings.admin()
+        config = settings.config()
+    except SettingsError as exc:
+        return jsonify(ok=True, checks=selfcheck.failure("admin-file", "Admin credentials", str(exc)))
+    if creds is None:
+        return jsonify(ok=True, checks=selfcheck.skipped_admin())
+    try:
+        with JiraClient(creds, gateway=settings.gateway) as client:
+            identity = client.whoami()
+            plan = setup_plan(client, config)
+    except JiraError as exc:
+        if exc.forbidden:
+            return jsonify(ok=True, checks=selfcheck.refused("admin", exc))
+        return jsonify(ok=True, checks=selfcheck.failure("admin-signin", "Admin signs in", f"Jira refused the request: {exc}"))
+    except requests.RequestException as exc:
+        return jsonify(ok=True, checks=selfcheck.failure("admin-signin", "Admin signs in", f"Could not reach Jira ({exc.__class__.__name__})."))
+    checks = selfcheck.admin_result(identity, plan)
+    return jsonify(ok=True, status=selfcheck.overall(checks), checks=checks)
+
+
+def admin_refusal(exc: JiraError) -> str:
+    """What to tell the operator when Jira refuses the admin account."""
+    if exc.forbidden:
+        return (
+            f"Jira refused the admin account ({exc.status}). If Interim-Site-Admin is switched off or not in the "
+            "Jira administrators group, switch it on for Setup (see the Setup guide), then press Read Jira again."
+        )
+    return f"Jira refused the request: {exc}"
+
+
 def admin_client() -> JiraClient:
     """The interim admin service account. Used only by the Setup page, never by upload."""
     creds = settings.admin()
@@ -155,7 +252,7 @@ def setup_plan_route():
         with client:
             result = setup_plan(client, config)
     except JiraError as exc:
-        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+        return jsonify(ok=False, error=admin_refusal(exc)), 502
     except requests.RequestException as exc:
         return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
     return jsonify(ok=True, plan=result)
@@ -177,7 +274,7 @@ def setup_apply_route():
         with client:
             out = setup_apply(client, config, ids)
     except JiraError as exc:
-        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+        return jsonify(ok=False, error=admin_refusal(exc)), 502
     except requests.RequestException as exc:
         return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
     # What the real question is: can the writer account use the fields now? (The old Test_3.)
