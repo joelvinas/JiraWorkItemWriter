@@ -34,7 +34,23 @@ New `settings.py`. Reads `config.json` and the two credential files.
 **Tests:** missing file, missing variable, BOM-prefixed file (the guide's troubleshooting case), absent admin file, values never in rendered pages.
 **Done when:** `app.py` reads settings through this module and `/` renders without leaking credentials.
 
-## Phase 2: Jira client
+## Phase 2: Jira client (done)
+
+Built: `jira_client.py` (`JiraClient`, `JiraError`), `tests/fake_jira.py` (scriptable fake gateway for later phases), `tests/test_jira_client.py` (25 tests) and `tests/test_live.py` (live checks, skipped unless `RUN_LIVE=1`; writes also need `RUN_LIVE_WRITE=1`).
+
+Differences from the plan:
+- OAuth and the classic site-URL mode were **not** ported. The app uses the service-account token through the gateway only.
+- A bug in the ported paging logic was fixed: when Jira reports `total`, a short page no longer ends paging early.
+- `JiraClient` is also a context manager.
+
+**Live results (writer service account, TRASH, run 2026-10-02):**
+- Authenticates as `Story-Writer-Bot (app)`. `GET /myself` works, so `read:jira-user` is present.
+- `GET /field` on v2 and v3: 93 fields, all 7 configured fields found.
+- TRASH is company-managed (`classic`), project id 10003; issue types Bug, Epic, Story, Sub-task, Task; link types Blocks, Cloners, Duplicate, Relates.
+- Create metadata on v2: Epic and Story are create-ready for all configured fields, no other required fields. `parent` is available on Story and not on Epic, as expected.
+- **Write chain on `/rest/api/2` works with the writer's scopes:** created an Epic (TRASH-1, issue id 10002) with its three custom fields; created two Stories under it with `parent` and a custom field; edited one with `PUT`; linked them with `POST /issueLink` (Blocks); read back summary, parent, custom field and link.
+- Note for later phases: the key (`TRASH-1`) and the issue id (`10002`) differ, as the ADR assumed.
+- The three issues created by the test (TRASH-1, -2, -3, titled "[phase-2 live check] ...") remain in TRASH; the writer cannot delete them.
 
 New `jira_client.py`, ported from the Checker's `Jira` and `JiraError`.
 - Constructor takes a credentials dict. Builds `https://api.atlassian.com/ex/jira/{cloudId}` + `/rest/api/N` with Basic auth. Supports the base-URL fallback only if you want classic tokens; otherwise drop it (ask in review).
