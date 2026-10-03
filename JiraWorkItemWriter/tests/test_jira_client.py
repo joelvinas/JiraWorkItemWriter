@@ -129,7 +129,15 @@ class Errors(ClientCase):
         self.assertIn("Unauthorized; scope does not match", self.raised(401, {"message": "Unauthorized; scope does not match"}).detail)
 
     def test_non_json_body(self):
-        self.assertIn("<html>", self.raised(502, "<html>bad gateway</html>", method="PUT").detail)
+        self.assertEqual(self.raised(502, "  plain   text\nfrom a proxy ", method="PUT").detail, "plain text from a proxy")
+
+    def test_an_html_error_page_is_summarised_not_dumped(self):
+        """Atlassian answers a switched-off account with an HTML page (seen on TRASH)."""
+        page = "\n\n\n<html>\n<head>\n<title> (null)</title>\n<script>var contextPath = '';</script></head></html>"
+        err = self.raised(403, page)
+        self.assertEqual(err.detail, "an HTML error page instead of JSON")
+        self.assertNotIn("<", str(err))
+        self.assertEqual(self.raised(403, "<!DOCTYPE html><p>no</p>", method="PUT").detail, "an HTML error page instead of JSON")
 
     def test_forbidden_calls_are_recorded_with_numbers_normalised(self):
         for path, status in (("/field/customfield_10046/context", 403), ("/screens/12/tabs", 401)):

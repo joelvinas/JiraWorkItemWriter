@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body data-admin="{{ 'true' if admin_present else 'false' }}">
+
+<header class="masthead">
+  <h1>Setup</h1>
+  <p>Create the custom fields that config.json declares, using the Interim-Site-Admin service account. Setup only adds: it never deletes, hides, renames or narrows anything in Jira.</p>
+  {% with page="setup" %}{% include "_nav.html" %}{% endwith %}
+</header>
+
+<main class="wide">
+  {% if not admin_present %}
+    <p class="conn bad">
+      {% if admin_error %}{{ admin_error }}{% else %}Setup needs .env.admin, the Interim-Site-Admin service account.{% endif %}
+      See the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md). Nothing else in the app needs it: the Field check and Upload pages run as the writer account.
+    </p>
+  {% else %}
+    <div class="actions">
+      <button id="read" class="primary" type="button">Read Jira again</button>
+      <span id="state" class="hint"></span>
+    </div>
+    {% if config_error %}<p class="conn bad">{{ config_error }}</p>{% endif %}
+
+    <p id="adminWarn" class="warnings-box" hidden></p>
+    <p id="error" class="error" role="alert" hidden></p>
+    <p id="done" class="note" hidden></p>
+
+    <h2 class="section">Fields and contexts</h2>
+    <p class="hint">Creating a field is permanent unless someone deletes it in Jira. Nothing here deletes anything.</p>
+    <ul id="fieldActions" class="actions-list"></ul>
+    <button id="applyFields" class="primary" type="button" disabled>Create selected</button>
+
+    <h2 class="section">Screens</h2>
+    <p class="hint">Fields can only be added to screens once they exist, and a screen can be shared by other issue types. Anything shared is flagged. These are applied separately.</p>
+    <ul id="screenActions" class="actions-list"></ul>
+    <button id="applyScreens" class="primary" type="button" disabled>Add selected to screens</button>
+
+    <h2 class="section">Needs a person</h2>
+    <ul id="manual" class="warnings" hidden></ul>
+    <p id="manualNone" class="hint">Nothing.</p>
+
+    <h2 class="section">What Jira reports</h2>
+    <ul id="problems" class="warnings" hidden></ul>
+    <ul id="notes" class="warnings" hidden></ul>
+    <p id="denied" class="note" hidden></p>
+    <p id="complete" class="note" hidden></p>
+
+    <h2 class="section" id="resultsHead" hidden>Last run</h2>
+    <ul id="results" class="actions-list"></ul>
+    <p id="writerCheck" class="note" hidden></p>
+  {% endif %}
+
+  <p class="hint">Interim-Site-Admin must be in the Jira administrators group while Setup changes things. Add it for the setup and remove it afterwards; see the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md).</p>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h2>Apply these changes?</h2>
+    <p id="confirmText"></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" class="primary" id="confirmOk">Apply</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="{{ url_for('static', filename='setup.js') }}"></script>
+</body>
+</html>

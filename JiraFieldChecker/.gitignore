@@ -1,5 +1,0 @@
-.env
-.env.*
-!.env.example
-field_ids*.json
-jira_trace*.jsonl

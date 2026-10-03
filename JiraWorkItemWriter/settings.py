@@ -27,7 +27,7 @@ FIELD_IDS_FILE = "field_ids.json"
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
 KNOWN_FIELD_TYPES = (f"{CF}:textfield", f"{CF}:textarea")
-HELP = "See docs/support/SETUP-service-accounts.md."
+HELP = "See the setup guide (the Setup guide page, or docs/support/SETUP-service-accounts.md)."
 
 
 class SettingsError(Exception):

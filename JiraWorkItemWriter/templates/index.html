@@ -11,7 +11,7 @@
 <header class="masthead">
   <h1>Story to Jira</h1>
   <p>Read a story YAML file, build the JSON for Jira's edit-issue call, review it, then send it.</p>
-  <p class="nav">Upload &middot; <a href="/fields">Field check</a></p>
+  {% with page="upload" %}{% include "_nav.html" %}{% endwith %}
 </header>
 
 <div class="layout">

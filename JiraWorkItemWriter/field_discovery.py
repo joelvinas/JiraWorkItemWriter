@@ -196,13 +196,14 @@ def _check_project(client, pkey, proj, fields, failures, warnings, diagnose):
         return screens
 
     def on_screen(tid, purpose, field_id):
+        """(is the field on that screen?, the screen id); (None, None) when the screens cannot be read."""
         table = screens_for_project()
         sid = table[tid][purpose] if table is not None else None
         if sid is None:
-            return None
+            return None, None
         if sid not in screen_cache:
             screen_cache[sid] = screen_contents(client, sid)
-        return field_id in screen_cache[sid][0]
+        return field_id in screen_cache[sid][0], sid
 
     report: dict = {"id": pid, "issue_types": {}}
     for issue_type, tid in type_ids.items():
@@ -225,6 +226,7 @@ def _check_project(client, pkey, proj, fields, failures, warnings, diagnose):
             creatable = None if m is None else f["id"] in m
             context, count = None, None
             screen_flags = {p: None for p in PURPOSES}
+            screen_ids: dict[str, Any] = {p: None for p in PURPOSES}
             also: list[str] = []
             if diagnose == "all" or (diagnose == "failures" and creatable is False):
                 covered, count = context_for(f["id"])
@@ -233,7 +235,7 @@ def _check_project(client, pkey, proj, fields, failures, warnings, diagnose):
                     expected = {type_ids[it] for it, names in proj["issue_types"].items() if name in names and it in type_ids}
                     also = sorted(name_by_id[t] for t, v in covered.items() if v and t not in expected)
                 for p in PURPOSES:
-                    screen_flags[p] = on_screen(tid, p, f["id"])
+                    screen_flags[p], screen_ids[p] = on_screen(tid, p, f["id"])
             if creatable is False:
                 reasons = []
                 if context is False:
@@ -249,22 +251,31 @@ def _check_project(client, pkey, proj, fields, failures, warnings, diagnose):
                     warnings.append(f"{pkey}/{issue_type}: '{name}' is not on the {purpose} screen")
             entry["fields"][name] = {"id": f["id"], "ok": creatable is True, "status": f["status"],
                                      "creatable": creatable, "context": context, "screens": screen_flags,
-                                     "context_also_covers": also}
+                                     "context_also_covers": also,
+                                     "context_count": count, "screen_ids": screen_ids}
         report["issue_types"][issue_type] = entry
+    # Which issue types share each screen (Setup warns before touching a shared one).
+    report["screen_usage"] = {} if not screens else {
+        str(sid): {t: name_by_id[t] for t in sorted(all_ids) if sid in screens[t].values()}
+        for sid in {s for row in screens.values() for s in row.values() if s is not None}
+    }
     return report
 
 
 # --------------------------------------------------------------------------- everything
-def discover(client: JiraClient, config: dict, diagnose: str = "failures") -> dict:
+def discover(client: JiraClient, config: dict, diagnose: str = "failures", all_fields: list[dict] | None = None) -> dict:
     """Check every declared field in every configured project.
 
     diagnose: 'failures' reads contexts and screens only to explain a field that is not creatable;
               'all' reads them for every field (needs Administer Jira, used by Setup); 'none' never does.
+    all_fields: the field list to look names up in. Defaults to GET /field, which is what the writer
+              can see; Setup passes a fuller list (see field_setup.known_fields).
     Raises JiraError only if the field list itself cannot be read.
     """
     if diagnose not in ("none", "failures", "all"):
         raise ValueError("diagnose must be 'none', 'failures' or 'all'")
-    all_fields = client.get("/field")
+    if all_fields is None:
+        all_fields = client.get("/field")
     failures: list[str] = []
     warnings: list[str] = []
     fields: dict[str, dict] = {}
@@ -288,6 +299,7 @@ def discover(client: JiraClient, config: dict, diagnose: str = "failures") -> di
     return {
         "ok": not failures,
         "fields": {n: f for n, f in fields.items() if "id" in f},
+        "unresolved": {n: f for n, f in fields.items() if "id" not in f},
         "projects": projects,
         "problems": failures,
         "warnings": warnings,
