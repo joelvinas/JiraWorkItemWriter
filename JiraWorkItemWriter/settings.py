@@ -16,6 +16,8 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from adf import FORMATS
+
 GATEWAY = "https://api.atlassian.com/ex/jira"
 REQUIRED = ("JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_CLOUD_ID")
 WRITER_FILE = ".env.writer"
@@ -92,6 +94,12 @@ def read_config(path: str | Path) -> dict:
             problems.append(f"field '{name}': unknown type, add a 'searcher' key to create it")
         if not spec.get("description"):
             problems.append(f"field '{name}': missing 'description'")
+        fmt = spec.get("format")
+        if fmt is not None:
+            if not str(spec.get("type", "")).endswith(":textarea"):
+                problems.append(f"field '{name}': 'format' only applies to multi-line (textarea) fields")
+            elif fmt not in FORMATS:
+                problems.append(f"field '{name}': unknown format '{fmt}' (use one of: {', '.join(FORMATS)})")
         yk = spec.get("yaml_key")
         if yk is not None:
             if not isinstance(yk, str) or not yk:

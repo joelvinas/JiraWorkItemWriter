@@ -45,21 +45,24 @@ Differences from the plan:
 
 **Live results (writer service account, TRASH, run 2026-10-02):**
 - Authenticates as `Story-Writer-Bot (app)`. `GET /myself` works, so `read:jira-user` is present.
-- `GET /field` on v2 and v3: 93 fields, all 7 configured fields found.
+- `GET /field`: 93 fields, all 7 configured fields found.
 - TRASH is company-managed (`classic`), project id 10003; issue types Bug, Epic, Story, Sub-task, Task; link types Blocks, Cloners, Duplicate, Relates.
-- Create metadata on v2: Epic and Story are create-ready for all configured fields, no other required fields. `parent` is available on Story and not on Epic, as expected.
-- **Write chain on `/rest/api/2` works with the writer's scopes:** created an Epic (TRASH-1, issue id 10002) with its three custom fields; created two Stories under it with `parent` and a custom field; edited one with `PUT`; linked them with `POST /issueLink` (Blocks); read back summary, parent, custom field and link.
-- Note for later phases: the key (`TRASH-1`) and the issue id (`10002`) differ, as the ADR assumed.
-- The three issues created by the test (TRASH-1, -2, -3, titled "[phase-2 live check] ...") remain in TRASH; the writer cannot delete them.
+- Create metadata: Epic and Story are create-ready for all configured fields, no other required fields. `parent` is available on Story and not on Epic, as expected.
+- **Decision: the app uses API v3 with ADF** (ADR decision 11). `adf.py` and `tests/test_adf.py` (17 tests) were added to support it; the Phase 8 field mapping will use them.
+- **Write chain on `/rest/api/3` works with the writer's scopes** (second run): created an Epic (TRASH-4, issue id 10005) with its three custom fields and a 2,565-character ADF description; created two Stories under it with `parent`, ADF description and code-block custom fields; rewrote the Epic description with `PUT` swapping a proposed key for a real one; linked the Stories with `POST /issueLink` (Blocks); read everything back and compared flattened text: all matched. A plain-string description is refused with 400. JQL search (`/search/jql`) works.
+- An earlier run did the same chain on `/rest/api/2` and also succeeded (TRASH-1 to -3). v2 is no longer used.
+- Note for later phases: the key (`TRASH-4`) and the issue id (`10005`) differ, as the ADR assumed.
+- **Field formats verified live** (TRASH-7 to -9): Jira kept the `gherkin` and `markdown` code-block language tags; `markdown-rendered` came back as a real table (header row plus 3 body rows, inline code and bold intact); the Implementation Prompt stayed raw text with its embedded table untouched.
+- The test issues (TRASH-1 to -9, titled "[phase-2 live check] ..." and "[v3 live check] ...") remain in TRASH; the writer cannot delete them. Live write tests are for development and are to be dropped once the working version is accepted.
 
 New `jira_client.py`, ported from the Checker's `Jira` and `JiraError`.
 - Constructor takes a credentials dict. Builds `https://api.atlassian.com/ex/jira/{cloudId}` + `/rest/api/N` with Basic auth. Supports the base-URL fallback only if you want classic tokens; otherwise drop it (ask in review).
 - Keep: retry rules (429 any method, 5xx GET only), the `denied` map of 401/403 calls for the "Calls Jira refused" report, `paged()`, optional request tracing (trace file git-ignored; never logs credentials).
-- Make the API version an argument per call (`api=2` for issue create/edit/link and `api=3` for the Checker-derived reads) so the version question in the ADR is testable.
+- Make the API version an argument per call (default 3). v2 is no longer used; remove the argument once nothing needs it.
 - Replace every `sys.exit` with a typed exception. Remove `print` and `input`.
 
 **Tests:** retry on 429, no retry of POST on 500, 401/403 recorded in `denied`, paging, error message formatting.
-**Live check (spike, do this early):** with `.env.writer`, call `GET /rest/api/2/field`, `GET /rest/api/2/issue/createmeta/TRASH/issuetypes`, and one harmless read. Confirms the writer's scopes work on v2 through the gateway (the open risk in the ADR).
+**Live check (spike):** done on v3; see the results above.
 **Done when:** a script can list TRASH fields through the client as the writer.
 
 ## Phase 3: Field discovery (rebuild `field_ids.json` with GET)
@@ -136,9 +139,11 @@ New `store.py` (SQLite, git-ignored file).
 
 ## Phase 8: Field mapping per issue type
 
-- Replace hardcoded IDs in `field_map.json` with YAML key to `{format}` only. IDs come from the Phase 3 cache via `yaml_key` and issue type. Add a `fields_for(issue_type)` helper.
+- Replace hardcoded IDs in `field_map.json` with YAML key to `{layout}` only. IDs come from the Phase 3 cache via `yaml_key` and issue type. Add a `fields_for(issue_type)` helper.
 - Epic fields: `summary`, `description`, `phase`, `document_section_reference`, `relative_complexity_note` (all pushed). Story fields: the four custom fields plus `summary`, `description`.
-- Decide the Epic `description` format by testing against TRASH (the snake_case and punctuation risk). Default: `plain`. `noformat` for Story fields as today.
+- Use `adf.field_to_adf(text, format)` for every multi-line field, with the `format` each field declares in `config.json` (`text`, `gherkin`, `markdown`, `markdown-rendered`; see ADR decision 11). Descriptions use `text`. Single-line fields (`summary`, `phase`, `document_section_reference`) are plain strings. The wiki wrappers (`{noformat}`, `{{...}}`) are removed from `jira_payload.py`.
+- Already built and live-verified: `adf.py` (all four formats), `format` validation in `settings.py`, and the formats in `config.example.json`. Phase 8 only has to call them.
+- The request preview in the UI shows the ADF JSON plus a readable summary of each field.
 - Keep the old tests alive by feeding them a fixture mapping of `acceptance_criteria` etc. to `customfield_10074`... so the RTFD-12 ground-truth comparison still runs.
 
 **Done when:** `build_payload` takes an issue type and a field-ID mapping, and the RTFD tests pass with the fixture.
@@ -151,7 +156,7 @@ Routes and UI.
 - **Create one Epic:**
   1. Render its text with known keys, keep unresolved Epic references pending (Phase 7).
   2. Pre-check Jira for a duplicate (JQL on summary in the project) and the local map; stop and ask if found.
-  3. `POST /rest/api/2/issue` with project, issue type and mapped fields. Never retried automatically.
+  3. `POST /rest/api/3/issue` with project, issue type and mapped fields (ADF for multi-line text). Never retried automatically.
   4. Store key and ID; mark references pointing at this Epic's proposed key as resolvable.
   5. For each earlier Epic whose text referenced it: re-render and `PUT`, after the overwrite guard (read the field from Jira, compare its hash with `last_pushed_text_hash`; if different, show it and ask).
 - Show the request body before sending, as the current app does (editable JSON and a confirm dialog).
@@ -177,7 +182,7 @@ Routes and UI.
 - Story level accepts one or many `[key]_YAML.md` files for one Epic; they are processed as a set.
 - Gate: `parent` exists and is an Epic (`GET issue`, issue type name), and `parent` is available on Story create metadata.
 - Create each Story with `parent` set, the custom fields, and its own key swapped where it appears in its text. Record the key map.
-- Dependencies: queue each link; `POST /rest/api/2/issueLink` as soon as both ends exist. Report anything still pending at the end of the set.
+- Dependencies: queue each link; `POST /rest/api/3/issueLink` as soon as both ends exist. Report anything still pending at the end of the set.
 - Replace the old edit-only screen with a mode inside Story level: "Create" or "Edit existing", so the current edit flow is preserved.
 
 **Tests:** parent missing or not an Epic is refused; links created only when both ends exist; whole-set processing.
@@ -204,7 +209,7 @@ Phases 4 and 5 can be built alongside 6 and 7.
 
 ## Risks to confirm early
 
-1. Writer scopes on `/rest/api/2` create, edit and issue-link (Phase 2 live check).
-2. Epic description rendering in Jira (Phase 8, decided by test).
+1. ~~Writer scopes on create, edit and issue-link~~ (resolved on v3 in Phase 2).
+2. ~~Epic description rendering in Jira~~ (resolved by ADF: text is literal, and the real Epic-01 text round-trips). Still to eyeball once in the Jira UI that it looks right.
 3. Required fields on create beyond the custom ones (reported by Phase 3).
 4. Whether the `parent` field is available for Story in TRASH (Phase 3 reports `parent_available`).

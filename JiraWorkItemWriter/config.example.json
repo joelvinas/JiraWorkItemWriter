@@ -4,22 +4,26 @@
     "Acceptance Criteria": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
       "description": "What validates that the task (or user story) has been completed?",
-      "yaml_key": "acceptance_criteria"
+      "yaml_key": "acceptance_criteria",
+      "format": "gherkin"
     },
     "Implementation Prompt": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
       "description": "Prompt for AI tools to produce a reviewable implementation plan (no code).",
-      "yaml_key": "implementation_prompt"
+      "yaml_key": "implementation_prompt",
+      "format": "markdown"
     },
     "Technical & Architectural Guardrails": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
       "description": "Explicit design boundaries, allowed import/interface patterns, and reference blueprints that the implementation plan must satisfy.",
-      "yaml_key": "technical_architectural_guardrails"
+      "yaml_key": "technical_architectural_guardrails",
+      "format": "markdown"
     },
     "Unit & Integration Test Specifications": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
       "description": "Test cases, scenarios, and coverage plans mapped directly to acceptance criteria to ensure co-generated code and test alignment.",
-      "yaml_key": "unit_integration_test_specifications"
+      "yaml_key": "unit_integration_test_specifications",
+      "format": "markdown-rendered"
     },
     "Phase": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
@@ -34,7 +38,8 @@
     "Relative Complexity Note": {
       "type": "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
       "description": "Qualitative, AI-generated note on where an epic's risk or complexity sits, for human use when judging relative effort. Never a time or story-point estimate.",
-      "yaml_key": "relative_complexity_note"
+      "yaml_key": "relative_complexity_note",
+      "format": "text"
     }
   },
   "projects": {

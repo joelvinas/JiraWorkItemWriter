@@ -167,6 +167,47 @@ class Config(TempDirCase):
         cfg["fields"]["Phase"]["searcher"] = "some.other:searcher"
         self.load(cfg)
 
+    def test_every_known_format_is_accepted_on_textarea_fields(self):
+        for fmt in ("text", "gherkin", "markdown", "markdown-rendered"):
+            cfg = self.base()
+            cfg["fields"]["Notes"]["format"] = fmt
+            self.assertEqual(self.load(cfg)["fields"]["Notes"]["format"], fmt)
+
+    def test_format_is_optional(self):
+        self.assertNotIn("format", self.load(self.base())["fields"]["Notes"])
+
+    def test_unknown_format_is_refused_and_names_the_choices(self):
+        cfg = self.base()
+        cfg["fields"]["Notes"]["format"] = "html"
+        with self.assertRaises(SettingsError) as cm:
+            self.load(cfg)
+        self.assertIn("unknown format 'html'", str(cm.exception))
+        self.assertIn("markdown-rendered", str(cm.exception))
+
+    def test_format_is_refused_on_single_line_fields(self):
+        cfg = self.base()
+        cfg["fields"]["Phase"]["format"] = "text"
+        with self.assertRaises(SettingsError) as cm:
+            self.load(cfg)
+        self.assertIn("only applies to multi-line", str(cm.exception))
+
+    def test_the_shipped_example_declares_the_agreed_formats(self):
+        fields = read_config(ROOT / "config.example.json")["fields"]
+        self.assertEqual(
+            {n: f.get("format") for n, f in fields.items() if "format" in f},
+            {
+                "Acceptance Criteria": "gherkin",
+                "Implementation Prompt": "markdown",
+                "Technical & Architectural Guardrails": "markdown",
+                "Unit & Integration Test Specifications": "markdown-rendered",
+                "Relative Complexity Note": "text",
+            },
+        )
+
+    def test_the_real_config_is_valid_if_present(self):
+        if (ROOT / "config.json").is_file():
+            read_config(ROOT / "config.json")
+
     def test_site_must_be_https(self):
         with self.assertRaises(SettingsError):
             self.load(self.base(site="http://x.atlassian.net"))

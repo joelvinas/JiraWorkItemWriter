@@ -120,6 +120,22 @@ README v5 is provisional. The items below need correcting in it when this work l
 - If a rebuild finds a field missing, ambiguous, or of the wrong type, the UI says so and points to the Setup page and the instructions page; it never falls back to RTFD IDs.
 - The declared field list stays in `config.json` (see decision 10).
 
+**11. The app uses Jira REST API v3 and Atlassian Document Format (ADF), not v2 and wiki markup.** (Decided after the Phase 2 live checks.) In v3 the description and the multi-line custom fields must be ADF objects; single-line custom fields stay plain strings.
+- ADF text nodes are literal, so the snake_case names, asterisks and braces in Epic text need no escaping. This removes the wiki-markup risk listed below.
+- A small converter (`adf.py`) turns YAML text into ADF. Each multi-line custom field declares a `format` in `config.json` (validated by `settings.py`; allowed only on textarea fields; default `text`):
+
+  | `format` | Stored in Jira as | Used for |
+  |---|---|---|
+  | `text` | paragraphs (blank line = new paragraph, newline = line break) | Relative Complexity Note, descriptions |
+  | `gherkin` | one code block tagged `gherkin`, whitespace exact | Acceptance Criteria |
+  | `markdown` | one code block tagged `markdown`, source kept character for character | Implementation Prompt, Technical & Architectural Guardrails |
+  | `markdown-rendered` | Markdown pipe tables become real Jira tables; other text becomes paragraphs; `` `code` `` and `**bold**` become marks | Unit & Integration Test Specifications |
+
+  **Decided:** the Implementation Prompt stays raw Markdown so it can be copied into an IDE agent exactly, even though it embeds the test-spec table verbatim; the same table in its own field renders as a grid. `markdown-rendered` deliberately covers only tables, inline code and bold; headings, lists and underscores stay literal text. The old `{noformat}` and `{{...}}` wrappers go away. The system fields (`summary`, `description`) are not in `config.json`; their layout stays in `field_map.json`.
+- Reading back, Jira returns ADF. The overwrite guard (decision 4) compares **flattened text**, not ADF JSON, so Jira normalising the JSON cannot cause a false "edited in Jira" alarm. A formatting-only change in Jira will not be noticed.
+- Live check (TRASH): a plain-string description is refused with 400 ("not valid Atlassian Document Format"); creating an Epic and Stories with ADF, editing an Epic description to swap a proposed key for a real one, linking, and reading everything back all succeed with the writer's scopes. The 2,565-character Epic-01 description round-trips exactly.
+- JQL search (`/search/jql`) works on the writer credential, which the duplicate pre-check needs.
+
 **10. `config.json` has two jobs and one name.** README v5 plans a `config.json` for the Jira domain, project name and project key (git-ignored). The Checker's `config.json` (copied into this repo) declares the custom fields and which issue types use them. These are merged into one file, with the field declarations as a section of it. The cloud ID and credentials stay in the `.env.*` files, never in `config.json`. **Decided:** `config.json` is git-ignored, because it is local to one tenant and not needed to replicate the repo. A tracked `config.example.json` is the template for new users (copy it to `config.json` and set the project key), as README v5 already describes. When the domain, project name and project key sections are added, they go into the example too. `field_map.json` keeps only YAML-key to field mapping and wiki `format`; IDs are looked up per project and issue type. If the gate cannot find a required field, the UI points to the instructions page and does not fall back to RTFD IDs.
 
 ## Consequences
@@ -137,7 +153,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 - **Wiki markup** in Epic descriptions (snake_case identifiers, braces, asterisks). The Epic `description` format needs testing against TRASH.
 - **Required fields beyond the custom ones.** The gate reports them before the first create.
 - **Admin token left live.** Between setups the admin token still exists, with no administrator rights. Its expiry (at most 365 days) is the backstop. The instructions page should say to revoke it if the account is no longer needed.
-- **API version through the gateway.** The connection itself is proven. What is not yet proven is that the writer's scopes work for the writer's `/rest/api/2` calls (create, edit, issue link) as well as the `/rest/api/3` calls the Checker made. The first TRASH test must confirm this.
+- **API version through the gateway.** Resolved: the writer's scopes work for create, edit, link and search on `/rest/api/3` (decision 11). The same calls also worked on `/rest/api/2` in an earlier check, which is no longer used.
 
 ## Open questions
 Decided since the last draft: key format (`@@Epic-NN@@`), per-Epic export as a bare block, top-level module layout, instructions page based on `SETUP-service-accounts.md`, and `epics.yaml` to be corrected by the author (Epic-02 is missing `relative_complexity_note`; Epic-level review should still warn when it is absent).

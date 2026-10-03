@@ -1,12 +1,14 @@
-"""Live checks against the real (disposable) Jira, as the writer service account.
+"""Live checks against the real (disposable) Jira, as the writer service account, on REST API v3.
 
-Skipped unless RUN_LIVE=1. The write test also needs RUN_LIVE_WRITE=1, because it
-creates issues in the first project listed in config.json and cannot delete them.
+Skipped unless RUN_LIVE=1. The write tests also need RUN_LIVE_WRITE=1, because they
+create issues in the first project listed in config.json and the writer cannot delete them.
 
     set RUN_LIVE=1&& set RUN_LIVE_WRITE=1&& python -m unittest tests.test_live -v
 
 Credentials come from .env.writer exactly as the app reads them. Nothing here
 prints a credential. Results are printed to stderr so they show in the run output.
+
+These tests are for development only: drop the write tests once the working version is accepted.
 """
 
 import os
@@ -15,15 +17,45 @@ import time
 import unittest
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from adf import adf_to_text, comparable, field_to_adf, find_nodes, text_to_adf  # noqa: E402
 from jira_client import JiraClient, JiraError  # noqa: E402
 from settings import Settings  # noqa: E402
 
 LIVE = os.environ.get("RUN_LIVE") == "1"
 WRITE = LIVE and os.environ.get("RUN_LIVE_WRITE") == "1"
 AUTO_FIELDS = {"summary", "issuetype", "project", "reporter"}
+EPIC = yaml.safe_load((ROOT / "samples" / "proj-epic-01.yaml").read_text(encoding="utf-8"))[0]
+GHERKIN = "Feature: Scrub\n\n  Scenario: Null key\n    Given a row with no key\n    When the scrub runs\n    Then the row is dropped"
+GUARDRAILS = (
+    "- Reference Blueprints: look for any existing rule or policy types under the scrub layer.\n"
+    "- All rejected rows pass through a single rejection handler (`reject_rows`).\n"
+    "- Read `max_reviewable_distinct_values` from the manifest, never from code."
+)
+SPEC_TABLE = (
+    "| # | Scenario Mapped | Level | Test Case |\n"
+    "|---|---|---|---|\n"
+    "| 1 | Null key is dropped | Unit + PySpark job | Row with null `complaint_id` is **absent** from output |\n"
+    "| 2 | Unexpected value flagged | Integration + Postgres | `pending_value` has one row per distinct value, count = 3 |\n"
+    "| 3 | Pipe in a cell | Unit | Value `a\\|b` is kept |"
+)
+PROMPT = (
+    "You are a Senior Python/PySpark Engineer.\n\n"
+    "Architectural Guardrails (the plan must satisfy these):\n" + GUARDRAILS + "\n\n"
+    "Test Specifications (the plan must address each of these):\n" + SPEC_TABLE + "\n\n"
+    "Required Plan Contents:\n1. Proposed file list\n2. Interface sketches"
+)
+# What the app will do: each multi-line field is written in the format config.json declares for it.
+CONTENT = {
+    "Acceptance Criteria": GHERKIN,
+    "Implementation Prompt": PROMPT,
+    "Technical & Architectural Guardrails": GUARDRAILS,
+    "Unit & Integration Test Specifications": SPEC_TABLE,
+}
 
 
 def say(*parts):
@@ -46,83 +78,149 @@ class LiveReadOnly(unittest.TestCase):
     def test_identity(self):
         say("authenticated as", self.client.whoami())
 
-    def test_fields_list_on_v2_and_v3(self):
-        for api in (2, 3):
-            fields = self.client.get("/field", api=api)
-            names = {f["name"] for f in fields if f.get("custom")}
-            wanted = set(self.config["fields"])
-            say(f"GET /rest/api/{api}/field -> {len(fields)} fields; configured fields found: {len(wanted & names)}/{len(wanted)}")
-            self.assertTrue(fields)
+    def test_configured_fields_exist(self):
+        fields = self.client.get("/field")
+        names = {f["name"] for f in fields if f.get("custom")}
+        wanted = set(self.config["fields"])
+        say(f"GET /field -> {len(fields)} fields; configured fields found: {len(wanted & names)}/{len(wanted)}")
+        self.assertEqual(wanted - names, set())
 
-    def test_project_and_issue_types_on_v2(self):
-        project = self.client.get(f"/project/{self.project}", api=2)
+    def test_createmeta_says_what_can_be_created(self):
+        project = self.client.get(f"/project/{self.project}")
         self.assertEqual(project["key"], self.project)
-        say("project", self.project, "style:", project.get("style"), "id:", project.get("id"))
-        types = {t["name"]: t["id"] for t in self.client.get("/issuetype/project", api=2, projectId=project["id"])}
-        say("issue types:", ", ".join(sorted(types)))
-        self.assertIn("Epic", types)
-
-    def test_createmeta_on_v2(self):
-        project = self.client.get(f"/project/{self.project}", api=2)
-        types = {t["name"]: t["id"] for t in self.client.get("/issuetype/project", api=2, projectId=project["id"])}
-        for name in self.config["projects"][self.project]["issue_types"]:
+        types = {t["name"]: t["id"] for t in self.client.get("/issuetype/project", projectId=project["id"])}
+        say("project", self.project, "style:", project.get("style"), "| issue types:", ", ".join(sorted(types)))
+        for name, wanted_names in self.config["projects"][self.project]["issue_types"].items():
             meta = {f["fieldId"]: f for f in self.client.paged(
-                f"/issue/createmeta/{self.project}/issuetypes/{types[name]}", keys=("fields", "values"), api=2)}
-            wanted = {n: next((k for k, v in meta.items() if v.get("name") == n), None) for n in self.config["projects"][self.project]["issue_types"][name]}
+                f"/issue/createmeta/{self.project}/issuetypes/{types[name]}", keys=("fields", "values"))}
+            ids = {n: next((k for k, v in meta.items() if v.get("name") == n), None) for n in wanted_names}
             required = sorted(k for k, v in meta.items() if v.get("required") and not v.get("hasDefaultValue") and k not in AUTO_FIELDS)
-            say(f"{name}: create-ready fields {wanted}; parent on create: {'parent' in meta}; other required: {required}")
-            self.assertTrue(all(wanted.values()), f"{name}: not create-ready for {wanted}")
+            say(f"{name}: create-ready {ids}; parent on create: {'parent' in meta}; other required: {required}")
+            self.assertTrue(all(ids.values()), f"{name}: not create-ready for {ids}")
 
-    def test_link_types_on_v2(self):
-        types = self.client.get("/issueLinkType", api=2)["issueLinkTypes"]
+    def test_link_types(self):
+        types = self.client.get("/issueLinkType")["issueLinkTypes"]
         say("link types:", ", ".join(t["name"] for t in types))
         self.assertTrue(types)
+
+    def test_jql_search_finds_issues_in_the_project(self):
+        data = self.client.get("/search/jql", jql=f"project = {self.project} ORDER BY created DESC", maxResults=5, fields="summary")
+        say("JQL search ok; sample of recent issues:", [i["key"] for i in data.get("issues", [])])
+        self.assertIn("issues", data)
 
 
 @unittest.skipUnless(WRITE, "set RUN_LIVE=1 and RUN_LIVE_WRITE=1 to create issues in Jira")
 class LiveWrite(unittest.TestCase):
-    """Create, edit and link through /rest/api/2: the calls the app really makes."""
+    """Create, edit and link through /rest/api/3 with ADF: the calls the app will really make."""
 
-    def test_epic_story_edit_and_link_on_v2(self):
+    @classmethod
+    def setUpClass(cls):
         settings = Settings(ROOT)
-        config = settings.config()
-        project = next(iter(config["projects"]))
+        cls.config = settings.config()
+        cls.project = next(iter(cls.config["projects"]))
+        cls.client = JiraClient(settings.writer(), gateway=settings.gateway)
+        cls.field_id = {f["name"]: f["id"] for f in cls.client.get("/field") if f.get("custom")}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.client.close()
+
+    def test_a_plain_string_is_refused_for_a_rich_text_field(self):
+        """Documents why ADF is needed: v3 rejects wiki-style strings for description."""
+        with self.assertRaises(JiraError) as cm:
+            self.client.post("/issue", {"fields": {
+                "project": {"key": self.project}, "issuetype": {"name": "Story"},
+                "summary": "[v3 live check] should never be created", "description": "plain string"}})
+        say("plain-string description refused:", cm.exception.status, cm.exception.detail[:120])
+        self.assertEqual(cm.exception.status, 400)
+
+    def test_epic_story_edit_fixup_and_link_on_v3(self):
+        c, f = self.client, self.field_id
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with JiraClient(settings.writer(), gateway=settings.gateway) as client:
-            field_id = {f["name"]: f["id"] for f in client.get("/field", api=2) if f.get("custom")}
-            epic_fields = {field_id[n]: f"live check value for {n}" for n in config["projects"][project]["issue_types"]["Epic"]}
-            ac = field_id["Acceptance Criteria"]
 
-            epic = client.post("/issue", {"fields": {
-                "project": {"key": project}, "issuetype": {"name": "Epic"},
-                "summary": f"[phase-2 live check] Epic {stamp}", **epic_fields}}, api=2)
-            say("created Epic", epic["key"], "id", epic["id"])
+        epic = c.post("/issue", {"fields": {
+            "project": {"key": self.project}, "issuetype": {"name": "Epic"},
+            "summary": f"[v3 live check] Epic {stamp}",
+            "description": text_to_adf(EPIC["description"]),
+            f["Phase"]: EPIC["phase"],
+            f["Document Section Reference"]: EPIC["document_section_reference"],
+            f["Relative Complexity Note"]: text_to_adf(EPIC["relative_complexity_note"]),
+        }})
+        say("created Epic", epic["key"], "id", epic["id"], f"(description {len(EPIC['description'])} chars)")
 
-            def story(label):
-                made = client.post("/issue", {"fields": {
-                    "project": {"key": project}, "issuetype": {"name": "Story"},
-                    "summary": f"[phase-2 live check] Story {label} {stamp}",
-                    "parent": {"key": epic["key"]},
-                    ac: "{noformat}\nGiven a story\nThen it is created\n{noformat}"}}, api=2)
-                say("created Story", made["key"], "under", epic["key"])
-                return made
+        def fmt(name):
+            return self.config["fields"][name].get("format", "text")
 
-            a, b = story("A"), story("B")
+        def story(label):
+            made = c.post("/issue", {"fields": {
+                "project": {"key": self.project}, "issuetype": {"name": "Story"},
+                "summary": f"[v3 live check] Story {label} {stamp}",
+                "parent": {"key": epic["key"]},
+                "description": text_to_adf(f"As a developer, I want {label}, so that it works."),
+                **{f[name]: field_to_adf(text, fmt(name)) for name, text in CONTENT.items()},
+            }})
+            say("created Story", made["key"], "under", epic["key"],
+                "| formats:", {n.split(" ")[0]: fmt(n) for n in CONTENT})
+            return made
 
-            self.assertIsNone(client.put(f"/issue/{a['key']}", {"fields": {"summary": f"[phase-2 live check] Story A edited {stamp}"}}, api=2))
-            say("edited", a["key"], "with PUT")
+        a, b = story("A"), story("B")
 
-            link_type = client.get("/issueLinkType", api=2)["issueLinkTypes"][0]["name"]
-            client.post("/issueLink", {"type": {"name": link_type},
-                                       "inwardIssue": {"key": a["key"]}, "outwardIssue": {"key": b["key"]}}, api=2)
-            say("linked", a["key"], "and", b["key"], "as", link_type)
+        # Fix-up pass: swap a proposed key for a real one in the Epic text, as the app will do.
+        fixed = EPIC["description"].replace("PROJ-Epic-02", b["key"])
+        self.assertNotEqual(fixed, EPIC["description"])
+        self.assertIsNone(c.put(f"/issue/{epic['key']}", {"fields": {"description": text_to_adf(fixed)}}))
+        say("rewrote the Epic description with PUT, swapping PROJ-Epic-02 for", b["key"])
 
-            got = client.get(f"/issue/{a['key']}", api=2)["fields"]
-            self.assertIn("edited", got["summary"])
-            self.assertEqual(got["parent"]["key"], epic["key"])
-            self.assertIn("Then it is created", got[ac])
-            self.assertEqual(len(got["issuelinks"]), 1)
-            say("read back", a["key"], ": summary edited, parent set, custom field stored, 1 link")
+        self.assertIsNone(c.put(f"/issue/{a['key']}", {"fields": {"summary": f"[v3 live check] Story A edited {stamp}"}}))
+
+        link_type = c.get("/issueLinkType")["issueLinkTypes"][0]["name"]
+        c.post("/issueLink", {"type": {"name": link_type},
+                              "inwardIssue": {"key": a["key"]}, "outwardIssue": {"key": b["key"]}})
+        say("linked", a["key"], "and", b["key"], "as", link_type)
+
+        # Read everything back and compare what Jira stored with what we sent.
+        got_epic = c.get(f"/issue/{epic['key']}")["fields"]
+        self.assertEqual(comparable(adf_to_text(got_epic["description"])), comparable(fixed))
+        self.assertIn(b["key"], adf_to_text(got_epic["description"]))
+        self.assertNotIn("PROJ-Epic-02", adf_to_text(got_epic["description"]))
+        self.assertEqual(got_epic[f["Phase"]], EPIC["phase"])
+        self.assertEqual(got_epic[f["Document Section Reference"]], EPIC["document_section_reference"])
+        self.assertEqual(comparable(adf_to_text(got_epic[f["Relative Complexity Note"]])), comparable(EPIC["relative_complexity_note"]))
+
+        got_a = c.get(f"/issue/{a['key']}")["fields"]
+        self.assertIn("edited", got_a["summary"])
+        self.assertEqual(got_a["parent"]["key"], epic["key"])
+        self.assertEqual(len(got_a["issuelinks"]), 1)
+
+        # Per-format results, read back from Jira.
+        def stored(name):
+            return got_a[f[name]]
+
+        for name, text in CONTENT.items():
+            doc = stored(name)
+            kinds = [n["type"] for n in doc["content"]]
+            langs = [n.get("attrs", {}).get("language") for n in find_nodes(doc, "codeBlock")]
+            say(f"{name}: format={fmt(name)}, Jira stored blocks={kinds}, code language={langs}")
+
+        self.assertEqual(adf_to_text(stored("Acceptance Criteria")), GHERKIN)
+        self.assertEqual(len(find_nodes(stored("Acceptance Criteria"), "codeBlock")), 1)
+
+        # The prompt is raw text, with its embedded table untouched, ready to paste into an IDE agent.
+        prompt_doc = stored("Implementation Prompt")
+        self.assertEqual(find_nodes(prompt_doc, "table"), [])
+        self.assertEqual(adf_to_text(prompt_doc), PROMPT)
+
+        self.assertEqual(find_nodes(stored("Technical & Architectural Guardrails"), "table"), [])
+        self.assertEqual(adf_to_text(stored("Technical & Architectural Guardrails")), GUARDRAILS)
+
+        # The test specifications are a real grid.
+        spec_doc = stored("Unit & Integration Test Specifications")
+        (table,) = find_nodes(spec_doc, "table")
+        self.assertEqual(len(table["content"]), 4)
+        self.assertEqual([c["type"] for c in table["content"][0]["content"]], ["tableHeader"] * 4)
+        self.assertEqual(adf_to_text(spec_doc), adf_to_text(field_to_adf(SPEC_TABLE, "markdown-rendered")))
+        say("read back: Epic text and key swap, Story parent and link, gherkin and markdown code blocks, "
+            "raw prompt with its embedded table, and the test specifications as a real table all match what was sent")
 
 
 if __name__ == "__main__":
