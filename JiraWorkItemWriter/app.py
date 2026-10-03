@@ -8,6 +8,8 @@ import requests
 from flask import Flask, jsonify, render_template, request
 
 from field_discovery import discover, ids_for, load_cache, write_cache
+from field_setup import apply as setup_apply
+from field_setup import plan as setup_plan
 from jira_client import JiraClient, JiraError
 from jira_payload import (
     ISSUE_KEY_RE,
@@ -117,6 +119,74 @@ def fields_check():
     except requests.RequestException as exc:
         return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
     return jsonify(ok=True, result=result, cache_written=written)
+
+
+def admin_client() -> JiraClient:
+    """The interim admin service account. Used only by the Setup page, never by upload."""
+    creds = settings.admin()
+    if creds is None:
+        raise SettingsError(
+            "Setup needs .env.admin, the Interim-Site-Admin service account. "
+            "See docs/support/SETUP-service-accounts.md."
+        )
+    return JiraClient(creds, gateway=settings.gateway)
+
+
+@app.get("/setup")
+def setup_page():
+    status = settings.status()
+    return render_template(
+        "setup.html",
+        admin_present=status["admin_present"],
+        admin_error=status["admin_error"],
+        config_error=status["config_error"],
+    )
+
+
+@app.post("/api/setup/plan")
+def setup_plan_route():
+    """Read Jira as the admin account (GET calls only) and list what Setup could add. Changes nothing."""
+    try:
+        config = settings.config()
+        client = admin_client()
+    except SettingsError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    try:
+        with client:
+            result = setup_plan(client, config)
+    except JiraError as exc:
+        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+    except requests.RequestException as exc:
+        return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
+    return jsonify(ok=True, plan=result)
+
+
+@app.post("/api/setup/apply")
+def setup_apply_route():
+    """Perform the approved items that are still needed (additive only), then check as the writer."""
+    body = request.get_json(silent=True)
+    ids = body.get("ids") if isinstance(body, dict) else None
+    if not isinstance(ids, list) or not all(isinstance(i, str) and 0 < len(i) <= 300 for i in ids) or len(ids) > 200:
+        return jsonify(ok=False, error="Send a JSON body with an 'ids' list of the items to apply."), 400
+    try:
+        config = settings.config()
+        client = admin_client()
+    except SettingsError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    try:
+        with client:
+            out = setup_apply(client, config, ids)
+    except JiraError as exc:
+        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+    except requests.RequestException as exc:
+        return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
+    # What the real question is: can the writer account use the fields now? (The old Test_3.)
+    try:
+        checked, _ = run_field_check()
+        writer_check = {"ok": checked["ok"], "problems": checked["problems"]}
+    except (SettingsError, JiraError, requests.RequestException) as exc:
+        writer_check = {"error": str(exc) if not isinstance(exc, requests.RequestException) else exc.__class__.__name__}
+    return jsonify(ok=True, results=out["results"], plan=out["plan"], writer_check=writer_check)
 
 
 @app.post("/api/generate")

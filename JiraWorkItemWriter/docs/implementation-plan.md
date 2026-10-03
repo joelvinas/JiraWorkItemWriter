@@ -95,7 +95,24 @@ New `field_discovery.py`, ported from `resolve_field`, `create_meta` and the rea
 **Live check:** run Rebuild against TRASH. The resulting `field_ids.json` must match your saved copy (IDs 10043 to 10049, project 10003, Epic 10000, Story 10017). This is the acceptance test you described.
 **Done when:** the live rebuild reproduces the saved file exactly.
 
-## Phase 4: Setup page (admin, additive only)
+## Phase 4: Setup page (admin, additive only) (done)
+
+Built: `field_setup.py` (`plan`, `apply`, `known_fields`, `admin_status`), the **Setup** page (`/setup`, `templates/setup.html`, `static/setup.js`), routes `POST /api/setup/plan` and `POST /api/setup/apply`, `admin_client()` in `app.py` (the only place `.env.admin` is read), a stateful fake of a TRASH-like site (`tests/fake_site.py`), and tests: `tests/test_field_setup.py` (29), `tests/test_app_setup.py` (19).
+
+How it behaves:
+- Opening the page reads Jira live (GET only) as the admin account and lists what could be added. Nothing is ticked by default; two sections (**fields and contexts**, **screens**) each have their own apply button and a confirmation dialog. Nothing is ever deleted, renamed, hidden or narrowed; only `POST` is used.
+- `apply` trusts only the ids ticked. It recomputes the plan from Jira first and performs an item only if it is still needed, so repeating an apply creates nothing. A failed item (for example a 500) is reported and the rest continue; a failed create is never retried automatically.
+- Setup takes rounds, because contexts and screens depend on the fields: fields first (Jira normally gives a new field its own global context, so context creation is only a fallback for a field with none), then screens. A screen shared with other issue types is flagged before anything is added.
+- After every apply it runs the field check **as the writer**, which answers the real question (the old `Test_3`): can the writer now create issues with these fields?
+- If the admin account is not in the Jira administrators group, the plan says so and every change is refused with a pointer to the group. Without `.env.admin` the page is inert and says why. Upload, Field check and generate never use the admin credential (tested).
+
+**A finding that changed the design:** right after creating the six fields on TRASH, `GET /field` did **not** list them (even a while later), although `GET /field/search` found them at once and they had default contexts. They appeared in `GET /field` as soon as they were on screens. So "does this field exist?" cannot be decided from `GET /field` alone: a first version would have offered to create all six again, and a second apply would have made duplicates. The Setup plan now unions `GET /field` with `GET /field/search` (admin only, queried by each declared name), and tests model a site whose list hides new fields. The writer's Field check still uses `GET /field` only, which is correct from its point of view: a field the writer cannot see is not a field it can use.
+
+**Live result (TRASH, as Interim-Site-Admin):** the plan proposed exactly the six missing fields (`Implementation Prompt` kept its exact name and was left alone). After creating them (`customfield_10050` to `10055`) the plan offered the two screens, flagged the shared one (also used by Sub-task and Task), and after applying both: nothing left to do, and the writer account found all 7 fields create-ready. Epic TRASH-10 and Stories TRASH-11 and -12 were then created with all four text formats and read back correctly. `field_ids.json` now holds the new ids. The six old fields (renamed to their ids) were not touched; they are for you to delete.
+
+The live Phase 3 test no longer pins ids (they change when fields are recreated); it checks names, types, yaml keys and order against `tests/fixtures/field_ids.trash.json`, which stays as the offline tests' model of TRASH.
+
+*Original design notes follow.*
 
 New `field_setup.py`, ported from the Checker's create logic.
 - `plan(client, config)` returns the list of proposed actions: create field, create context, add field to screen, each with the question text the Checker used and the shared-screen warning.

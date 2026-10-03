@@ -41,7 +41,7 @@ class FakeJira:
                     "body": json.loads(raw) if raw else None,
                 }
                 outer.requests.append(record)
-                status, body, headers = outer._reply(self.command, rest)
+                status, body, headers = outer._reply(self.command, rest, record)
                 self.send_response(status)
                 for k, v in (headers or {}).items():
                     self.send_header(k, v)
@@ -63,19 +63,24 @@ class FakeJira:
         self.gateway = f"http://127.0.0.1:{self.server.server_port}/ex/jira"
 
     def on(self, method: str, prefix: str, responses) -> "FakeJira":
-        """responses: a (status, body[, headers]) tuple, or a list of them."""
+        """responses: a (status, body[, headers]) tuple, a list of them, or a function(record) -> (status, body)."""
+        if callable(responses):
+            self.rules.append({"method": method, "prefix": prefix, "fn": responses, "used": 0})
+            return self
         if isinstance(responses, tuple):
             responses = [responses]
         self.rules.append({"method": method, "prefix": prefix, "responses": list(responses), "used": 0})
         return self
 
-    def _reply(self, method: str, rest: str):
+    def _reply(self, method: str, rest: str, record: dict | None = None):
         for rule in self.rules:
             if rule["method"] == method and rest.startswith(rule["prefix"]):
-                i = min(rule["used"], len(rule["responses"]) - 1)
                 rule["used"] += 1
-                resp = rule["responses"][i]
-                return (resp + (None,))[:3] if len(resp) == 2 else resp
+                if "fn" in rule:
+                    resp = rule["fn"](record)
+                else:
+                    resp = rule["responses"][min(rule["used"] - 1, len(rule["responses"]) - 1)]
+                return (tuple(resp) + (None,))[:3] if len(resp) == 2 else resp
         return 404, {"errorMessages": [f"fake: no rule for {method} {rest}"], "errors": {}}, None
 
     def seen(self, method: str | None = None, prefix: str = "") -> list[dict]:

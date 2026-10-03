@@ -261,3 +261,7 @@ dialog p { margin: 0 0 1.2rem; color: var(--muted); overflow-wrap: anywhere; }
 .nav a { color: var(--viridian-deep); }
 .wide { max-width: 1180px; margin: 0 auto; padding: 0 1.5rem 3rem; }
 .actions { display: flex; align-items: center; gap: 1rem; margin: 0 0 0.75rem; }
+
+/* ---- setup page ---- */
+.actions-list { list-style: none; margin: 0 0 0.75rem; padding: 0; display: grid; gap: 0.5rem; }
+.warnings-box { padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
