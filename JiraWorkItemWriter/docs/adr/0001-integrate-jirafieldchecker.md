@@ -177,6 +177,16 @@ README v5 is provisional. The items below need correcting in it when this work l
 - **Admin token left live.** Between setups the admin token still exists, with no administrator rights. Its expiry (at most 365 days) is the backstop. The instructions page should say to revoke it if the account is no longer needed.
 - **API version through the gateway.** Resolved: the writer's scopes work for create, edit, link and search on `/rest/api/3` (decision 11). The same calls also worked on `/rest/api/2` in an earlier check, which is no longer used.
 
+### Known limits (accepted)
+Reviewed and accepted by the project owner; listed so they are not rediscovered as bugs.
+1. **Links added by a person** are not edits of what we wrote and are ignored by the overwrite guard (links the app created are tracked separately).
+2. **Saving a field unchanged in Jira's editor** may make Jira rewrite the ADF. That shows as "formatting only", never as changed words.
+3. **Mixed "references only" and formatting changes (adoption).** If a field differs from the file only by proposed-vs-real keys but a person also changed its formatting, a later key swap re-renders it from the file and the person's formatting is lost.
+4. **"Never match" has no undo.** It is deliberate: the confirmation is the safeguard, and removing the Epic from the file is the easier, safer way to stop seeing it.
+5. **Adoption finds Epics by summary.** An Epic whose summary was changed in Jira is not offered automatically; it can be chosen from the "already in Jira under a different summary?" picker or by the exported Epic's `jira_key`.
+6. **"Create a new Epic anyway"** stays available after a duplicate warning, behind a confirmation.
+7. **Fields missing from the Epics file are treated as intentionally empty** (for example `relative_complexity_note`); the preview warns but does not block.
+
 ## Open questions
 Decided since the last draft: key format (`@@Epic-NN@@`), per-Epic export as a bare block, top-level module layout, instructions page based on `SETUP-service-accounts.md`, and `epics.yaml` to be corrected by the author (Epic-02 is missing `relative_complexity_note`; Epic-level review should still warn when it is absent).
 
