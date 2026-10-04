@@ -33,12 +33,18 @@
     $("results").replaceChildren();
   }
 
-  function render(result, cacheWritten) {
+  const STYLE = { classic: "company-managed", "next-gen": "team-managed" };
+
+  function render(result, cacheWritten, cacheProjects) {
+    const kept = (cacheProjects || []).join(", ");
     show(
       $("summary"),
       result.ok
         ? "All checks passed." + (cacheWritten ? " field_ids.json was refreshed." : "")
-        : "Some checks failed. field_ids.json was not changed; the full report was saved."
+        : "Some checks failed. " +
+            (cacheWritten
+              ? `field_ids.json now holds only the projects that passed (${kept}); the others will be checked again when used.`
+              : "No project passed, so field_ids.json was removed (nothing stale is kept); the full report was saved.")
     );
     $("summary").className = "note" + (result.ok ? "" : " error");
     listInto($("problems"), result.problems || []);
@@ -53,7 +59,16 @@
     );
 
     const root = $("results");
+    Object.entries(result.results || {}).forEach(([pkey, res]) => {
+      const style = res.style ? STYLE[res.style] : "style unknown";
+      const line = document.createElement("p");
+      line.className = "note" + (res.ok ? "" : " error");
+      line.textContent = `${pkey} (${style}${res.style_source ? ", from " + res.style_source : ""}): ` +
+        (res.ok ? "passed" : "FAILED") + (res.problems.length ? " - " + res.problems.join("; ") : "");
+      root.appendChild(line);
+    });
     Object.entries(result.projects || {}).forEach(([pkey, project]) => {
+      const team = project.style === "next-gen";
       Object.entries(project.issue_types).forEach(([issueType, entry]) => {
         const h = document.createElement("h2");
         h.className = "section";
@@ -65,7 +80,7 @@
         const table = document.createElement("table");
         table.className = "map";
         const head = document.createElement("tr");
-        ["Field", "Jira id", "Status", "Create-ready", "Context", "Screens c/e/v"].forEach((t) => {
+        (team ? ["Field", "Jira id", "Status", "Create-ready"] : ["Field", "Jira id", "Status", "Create-ready", "Context", "Screens c/e/v"]).forEach((t) => {
           const th = document.createElement("th");
           th.scope = "col";
           th.textContent = t;
@@ -82,8 +97,10 @@
           cell(tr, f.id || "");
           cell(tr, f.status);
           cell(tr, f.id ? mark(f.creatable) : "");
-          cell(tr, f.id ? mark(f.context) : "");
-          cell(tr, f.id ? `${mark(s.create)}/${mark(s.edit)}/${mark(s.view)}` : "");
+          if (!team) {
+            cell(tr, f.id ? mark(f.context) : "");
+            cell(tr, f.id ? `${mark(s.create)}/${mark(s.edit)}/${mark(s.view)}` : "");
+          }
           body.appendChild(tr);
         });
         table.appendChild(body);
@@ -117,7 +134,7 @@
         $("state").textContent = "The check did not complete.";
         return;
       }
-      render(data.result, data.cache_written);
+      render(data.result, data.cache_written, data.cache_projects);
       $("state").textContent = "Checked with Jira at " + new Date().toLocaleTimeString() + ".";
     } catch (err) {
       show($("error"), "Could not reach the app. Is it still running?");

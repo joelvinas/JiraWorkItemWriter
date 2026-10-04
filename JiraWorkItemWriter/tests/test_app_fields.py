@@ -120,15 +120,16 @@ class TheAnswerComesFromJira(FieldsApp):
         self.assertFalse(data["result"]["ok"])
         self.assertIn("'Phase' does not exist", data["result"]["problems"][0])
 
-    def test_a_failed_check_leaves_the_old_cache_alone_but_never_trusts_it(self):
+    def test_a_failed_check_removes_the_old_cache_so_nothing_stale_is_trusted(self):
         self.script()
         self.check()
-        before = self.cache.read_text(encoding="utf-8")
+        self.assertTrue(self.cache.exists())
         self.script(fields=field_list(Phase=None))
         data = self.check().get_json()
         self.assertFalse(data["result"]["ok"])
         self.assertFalse(data["cache_written"])
-        self.assertEqual(self.cache.read_text(encoding="utf-8"), before)
+        self.assertEqual(data["cache_projects"], [])
+        self.assertFalse(self.cache.exists())
 
     def test_every_field_renamed_to_its_id_fails_all_of_them(self):
         fields = [{"id": "summary", "name": "Summary", "custom": False}]

@@ -15,6 +15,14 @@
 </header>
 
 <main class="wide">
+  <section id="teamBox" hidden>
+    <h2 class="section">Team-managed projects</h2>
+    <p class="hint">Setup never changes a team-managed project, and no admin account is needed here. The fields are existing site-wide fields: a person adds each one to the layout of <strong>both</strong> the Epic and the Story issue type in Jira (Space settings &gt; Work items), then saves. This checklist is read live from Jira with the writer account. Step by step: <a href="/help/team-managed">team-managed guide</a> (docs/support/SETUP-team-managed-fields.md).</p>
+    <p id="teamState" class="hint"></p>
+    <div id="teamProjects"></div>
+    <button id="teamRead" type="button" class="ghost" hidden>Check again</button>
+  </section>
+
   {% if not admin_present %}
     <p class="conn bad">
       {% if admin_error %}{{ admin_error }}{% else %}Setup needs .env.admin, the Interim-Site-Admin service account.{% endif %}
@@ -70,6 +78,7 @@
   </form>
 </dialog>
 
+<script src="{{ url_for('static', filename='team.js') }}"></script>
 <script src="{{ url_for('static', filename='setup.js') }}"></script>
 </body>
 </html>

@@ -27,7 +27,8 @@ FIELD_IDS_FILE = "field_ids.json"
 DATABASE_FILE = "workitems.db"
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
-KNOWN_FIELD_TYPES = (f"{CF}:textfield", f"{CF}:textarea")
+PROJECT_STYLES = ("classic", "next-gen")  # Jira's own words for company-managed and team-managed
+KNOWN_FIELD_TYPES =(f"{CF}:textfield", f"{CF}:textarea")
 HELP = "See the setup guide (the Setup guide page, or docs/support/SETUP-service-accounts.md)."
 
 
@@ -111,6 +112,9 @@ def read_config(path: str | Path) -> dict:
             else:
                 yaml_keys[yk] = name
     for pkey, proj in cfg.get("projects", {}).items():
+        style = proj.get("style")
+        if style is not None and style not in PROJECT_STYLES:
+            problems.append(f"{pkey}: 'style' must be \"classic\" (company-managed) or \"next-gen\" (team-managed), as Jira names them")
         for issue_type, names in proj.get("issue_types", {}).items():
             problems += [f"{pkey}/{issue_type}: '{n}' is not defined under 'fields'" for n in names if n not in catalog]
     site = cfg.get("site", "")

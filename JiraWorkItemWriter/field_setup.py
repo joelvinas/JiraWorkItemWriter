@@ -4,6 +4,11 @@ Ported from the retired JiraFieldChecker (its write half). Needs Administer Jira
 the interim admin service account, which an operator adds to the Jira administrators group only
 while setting up (see docs/support/SETUP-service-accounts.md).
 
+Team-managed projects are never planned or changed here. They have no screens, schemes or contexts for
+Setup to work on; their fields are added to each issue type's layout by a person in Jira (see
+docs/support/SETUP-team-managed-fields.md). plan() lists them as a checklist, and apply() refuses any item that
+belongs to one.
+
 Policy: additive only
   * Nothing is ever deleted, hidden, renamed or narrowed. Only POST calls are made.
   * A field is created only when no custom field has exactly that name and the field is missing.
@@ -21,7 +26,7 @@ How it works
 
 from __future__ import annotations
 
-from field_discovery import discover, problem_text, referenced_fields, screen_contents
+from field_discovery import NEXT_GEN, discover, problem_text, referenced_fields, screen_contents, team_checklist
 from jira_client import JiraClient, JiraError
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
@@ -71,9 +76,14 @@ def plan(client: JiraClient, config: dict) -> dict:
     result = discover(client, config, diagnose="all", all_fields=known_fields(client, config))
     actions: list[dict] = []
     manual: list[str] = []
+    team = team_projects(result)
+    company_fields = {n for pk, p in config.get("projects", {}).items() if pk not in team
+                      for ns in p.get("issue_types", {}).values() for n in ns}
 
-    # --- fields that do not exist
+    # --- fields that do not exist (a field only team-managed projects use is not Setup's to create)
     for name, res in result["unresolved"].items():
+        if name not in company_fields:
+            continue
         spec = config["fields"][name]
         if res["status"] != "missing":
             manual.append(problem_text(name, res))  # ambiguous or wrong type: a person has to decide
@@ -90,6 +100,8 @@ def plan(client: JiraClient, config: dict) -> dict:
     contexts: dict[tuple[str, str], dict] = {}
     screens: dict[tuple[str, str], dict] = {}
     for pkey, project in result["projects"].items():
+        if pkey in team:
+            continue
         for issue_type, entry in project["issue_types"].items():
             for name, f in entry["fields"].items():
                 if not f["id"]:
@@ -132,15 +144,30 @@ def plan(client: JiraClient, config: dict) -> dict:
 
     order = {"field": 0, "context": 1, "screen": 2}
     actions.sort(key=lambda a: order[a["kind"]])
+    own = {pk: r for pk, r in result["results"].items() if pk not in team}
     return {
         "is_admin": admin_status(client),
         "actions": actions,
         "manual": manual,
-        "problems": result["problems"],
-        "warnings": result["warnings"],
+        "problems": list(dict.fromkeys(m for r in own.values() for m in r["problems"])),
+        "warnings": list(dict.fromkeys(m for r in own.values() for m in r["warnings"])),
         "denied": result["denied"],
-        "complete": result["ok"] and not actions and not manual,
+        "team_managed": team_checklist(result, config),
+        "complete": all(r["ok"] for r in result["results"].values()) and not actions and not manual,
     }
+
+
+def team_projects(result: dict) -> set[str]:
+    """The configured projects that Jira (or config.json) says are team-managed."""
+    return {pk for pk, r in result["results"].items() if r["style"] == NEXT_GEN}
+
+
+def _belongs_to(action_id: str, projects: set[str]) -> str | None:
+    """The project an action id is about, if it is one of `projects`. Ids are field:NAME, context:NAME:PROJECT, screen:PROJECT:ID."""
+    for pk in projects:
+        if action_id.startswith(f"screen:{pk}:") or (action_id.startswith("context:") and action_id.endswith(f":{pk}")):
+            return pk
+    return None
 
 
 def _forbidden_hint(exc: JiraError) -> str:
@@ -179,9 +206,19 @@ def apply(client: JiraClient, config: dict, approved: list[str]) -> dict:
     wanted = set(approved)
     current = plan(client, config)
     available = {a["id"] for a in current["actions"]}
-    results = [{"id": aid, "ok": True, "skipped": True,
-                "message": "Nothing to do: already in place, or not available yet."}
-               for aid in approved if aid not in available]
+    team = {t["project"] for t in current["team_managed"]}
+    results = []
+    for aid in approved:
+        if aid in available:
+            continue
+        pk = _belongs_to(aid, team)
+        if pk:  # never even looked up: a team-managed project is changed by a person, in Jira's layout editor
+            results.append({"id": aid, "ok": False, "refused": True,
+                            "message": f"{pk} is a team-managed project: Setup never changes it. Add the fields from the space's "
+                                       "layout editor (see the team-managed setup guide)."})
+        else:
+            results.append({"id": aid, "ok": True, "skipped": True,
+                            "message": "Nothing to do: already in place, or not available yet."})
     for action in current["actions"]:  # plan order: fields, then contexts, then screens
         if action["id"] in wanted:
             results.append(_perform(client, action))

@@ -16,7 +16,7 @@ import export
 import reconcile
 import selfcheck
 from epic_flow import EpicFlow, check_gate
-from field_discovery import discover, load_cache, write_cache
+from field_discovery import discover, load_cache, passed_projects, team_checklist, write_cache
 from field_setup import apply as setup_apply
 from field_setup import plan as setup_plan
 from fieldmap import FieldMapError, fields_for
@@ -37,7 +37,12 @@ BASE_DIR = Path(__file__).resolve().parent
 settings = Settings(BASE_DIR)
 FIELD_MAP_PATH = BASE_DIR / "field_map.json"
 GUIDE_PATH = BASE_DIR / "docs" / "support" / "SETUP-service-accounts.md"
+TEAM_GUIDE_PATH = BASE_DIR / "docs" / "support" / "SETUP-team-managed-fields.md"
 STORY_ISSUE_TYPE = "Story"
+ACCOUNTS_GUIDE = {"file": "docs/support/SETUP-service-accounts.md",
+                  "about": "How to create the two Jira service accounts and their credentials, and how to check they work."}
+TEAM_GUIDE = {"file": "docs/support/SETUP-team-managed-fields.md",
+              "about": "How to add the custom fields to a team-managed space, one issue type at a time, so the writer can use them."}
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # story files are small
@@ -77,25 +82,29 @@ def run_field_check() -> tuple[dict, bool]:
     return result, write_cache(result, settings.field_ids_path)
 
 
-def field_cache() -> dict:
-    """The field check's field_ids.json. When it does not exist it is rebuilt by running the field
-    check against Jira; if that fails the reason is given and nothing is guessed."""
+def field_cache(project: str | None = None) -> dict:
+    """The field check's field_ids.json. When it does not exist, or does not hold `project` (the check
+    only keeps projects that passed), it is rebuilt by running the field check against Jira; if that
+    fails the reason is given and nothing is guessed."""
     cache = load_cache(settings.field_ids_path)
-    if cache is not None:
+    if cache is not None and (project is None or project in cache["projects"]):
         return cache
+    what = "does not exist" if cache is None else f"does not hold {project}"
     try:
         result, _ = run_field_check()
     except SettingsError as exc:
         raise StoryFileError(str(exc))
     except JiraError as exc:
-        raise StoryFileError(f"field_ids.json does not exist and Jira could not be asked to rebuild it: {exc}")
+        raise StoryFileError(f"field_ids.json {what} and Jira could not be asked to rebuild it: {exc}")
     except requests.RequestException as exc:
-        raise StoryFileError(f"field_ids.json does not exist and Jira could not be reached to rebuild it ({exc.__class__.__name__}).")
+        raise StoryFileError(f"field_ids.json {what} and Jira could not be reached to rebuild it ({exc.__class__.__name__}).")
     cache = load_cache(settings.field_ids_path)
-    if cache is None:
-        first = result["problems"][0] if result["problems"] else "unknown problem"
+    configured = project in (result.get("results") or {})
+    if cache is None or (project is not None and project not in cache["projects"] and configured):
+        own = (result.get("results") or {}).get(project, {}).get("problems") if project else None
+        first = (own or result["problems"] or ["unknown problem"])[0]
         raise StoryFileError(
-            f"field_ids.json does not exist and the field check failed, so the Jira field ids are unknown: {first}. "
+            f"The Jira field ids are unknown{f' for {project}' if project else ''} because the field check failed: {first}. "
             "Open the Field check page."
         )
     return cache
@@ -108,7 +117,7 @@ def specs_for(issue_key: str, issue_type: str) -> list:
         config = settings.config()
     except SettingsError as exc:
         raise StoryFileError(str(exc))
-    cache = field_cache()
+    cache = field_cache(project)
     try:
         return fields_for(config, cache, project, issue_type, field_map())
     except FieldMapError as exc:
@@ -177,7 +186,7 @@ def epic_session(body):
     if project not in config.get("projects", {}):
         raise ApiError(f"config.json does not list the project {project!r}.")
     file = parse_epics(text)
-    cache = field_cache()
+    cache = field_cache(project)
     fmap = field_map()
     client = JiraClient(settings.writer(), gateway=settings.gateway)
     try:
@@ -339,13 +348,13 @@ def fields_check():
         return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
     except requests.RequestException as exc:
         return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
-    return jsonify(ok=True, result=result, cache_written=written)
+    return jsonify(ok=True, result=result, cache_written=written, cache_projects=passed_projects(result))
 
 
-def render_guide() -> tuple[str, list[dict]]:
-    """The setup guide as HTML plus a list of its sections. The source is the one fixed, trusted file in the repo."""
+def render_guide(path: Path | None = None) -> tuple[str, list[dict]]:
+    """A guide as HTML plus a list of its sections. The sources are fixed, trusted files in the repo."""
     md = markdown.Markdown(extensions=["tables", "fenced_code", "toc"])
-    body = md.convert(GUIDE_PATH.read_text(encoding="utf-8"))
+    body = md.convert((path or GUIDE_PATH).read_text(encoding="utf-8"))
 
     def sections(tokens):
         for token in tokens:
@@ -363,8 +372,17 @@ def help_setup():
     try:
         body, toc = render_guide()
     except OSError:
-        return render_template("help.html", missing=True), 404
-    return render_template("help.html", missing=False, body=body, toc=toc)
+        return render_template("help.html", missing=True, guide=ACCOUNTS_GUIDE, title="Setup guide"), 404
+    return render_template("help.html", missing=False, body=body, toc=toc, guide=ACCOUNTS_GUIDE, title="Setup guide")
+
+
+@app.get("/help/team-managed")
+def help_team_managed():
+    try:
+        body, toc = render_guide(TEAM_GUIDE_PATH)
+    except OSError:
+        return render_template("help.html", missing=True, guide=TEAM_GUIDE, title="Team-managed guide"), 404
+    return render_template("help.html", missing=False, body=body, toc=toc, guide=TEAM_GUIDE, title="Team-managed guide")
 
 
 @app.get("/selfcheck")
@@ -455,6 +473,22 @@ def setup_page():
         admin_error=status["admin_error"],
         config_error=status["config_error"],
     )
+
+
+@app.post("/api/setup/team-managed")
+def setup_team_managed():
+    """The configured fields of each team-managed project and whether each is create-ready. Read-only, writer account:
+    Setup never changes a team-managed project, so no admin account is needed for this."""
+    try:
+        config = settings.config()
+        result, _ = run_field_check()
+    except SettingsError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    except JiraError as exc:
+        return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+    except requests.RequestException as exc:
+        return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
+    return jsonify(ok=True, projects=team_checklist(result, config))
 
 
 @app.post("/api/setup/plan")

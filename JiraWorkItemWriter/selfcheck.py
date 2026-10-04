@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from settings import SettingsError, Settings, read_config, read_credentials
+from field_discovery import NEXT_GEN, STYLE_WORDS
 from store import Store, StoreError
 
 OK, WARN, FAIL, SKIPPED = "ok", "warn", "fail", "skipped"
@@ -154,9 +155,22 @@ def writer_result(identity: str, result: dict) -> list[dict]:
                          "Every configured field is ready: the writer can create issues with all of them."))
     else:
         out.append(check("writer-fields", "Writer can create issues", FAIL, "; ".join(result["problems"])))
+    for pkey, res in (result.get("results") or {}).items():
+        out.append(_style_line(pkey, res))
     for warning in result.get("warnings", []):
         out.append(check("writer-note", "Note", WARN, warning))
     return out
+
+
+def _style_line(pkey: str, res: dict) -> dict:
+    """One line per configured project: its style, and where that was learned."""
+    style = res.get("style")
+    if style is None:
+        return check(f"project-style-{pkey}", f"Project {pkey}", WARN, "Jira did not say whether this project is company-managed or team-managed.")
+    words = STYLE_WORDS[style]
+    where = f"read from {res['style_source']}" if res.get("style_source") else ""
+    extra = " Setup never changes it; fields are added in its layout editor (see the team-managed guide)." if style == NEXT_GEN else ""
+    return check(f"project-style-{pkey}", f"Project {pkey}", OK, f"{words} ({style}), {where}.{extra}")
 
 
 def refused(role: str, exc) -> list[dict]:

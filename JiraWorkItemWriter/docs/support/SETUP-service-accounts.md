@@ -5,7 +5,7 @@ This guide walks you through creating the two Atlassian **service accounts** the
 | Account | Purpose | Credentials file | Used by |
 |---|---|---|---|
 | **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | The **Setup** page only |
-| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Upload** and **Field check** pages |
+| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Epics**, **Upload**, **Field check** and team-managed checklist (on **Setup**) pages |
 
 Two accounts keep the powerful credential separate from the everyday one. The admin account is switched on only for setup and management. If the writer's token ever leaks, it can create issues but cannot change your site's configuration.
 
@@ -17,7 +17,7 @@ Two accounts keep the powerful credential separate from the everyday one. The ad
 
 - **You must be an Atlassian organization admin.** Only an organization admin can create service accounts.
 - **Plan limit:** each organization can have up to five service accounts for free. More requires Atlassian Guard. Service accounts do not count toward your Jira user limit.
-- **The Jira project must be company-managed.** The tool refuses team-managed projects. In the Jira UI, space settings for a company-managed project show screens, field schemes and workflows. In the API, `"style": "classic"` means company-managed.
+- **Company-managed and team-managed projects are both supported, but set up differently.** The tool reads each project's style from Jira (`"style": "classic"` is company-managed, `"next-gen"` is team-managed). The **Setup** page creates fields, contexts and screen placements for company-managed projects only. For a team-managed project, a person adds the fields to each issue type's layout; see the [team-managed guide](/help/team-managed). If Jira ever refuses the writer the project read, you can write `"style": "classic"` or `"style": "next-gen"` on that project in `config.json`.
 - **Service accounts cannot log in to the Atlassian web UI.** That is expected. They exist only to authenticate scripts.
 - **Credentials file names** are `.env.admin` and `.env.writer`. Both are already excluded from git by `.gitignore` (`.env.*`). Never commit them.
 
@@ -124,6 +124,7 @@ Select only what each account needs.
 | Scope | Why |
 |---|---|
 | `read:jira-work` | Read projects and create metadata |
+| `read:project:jira` | Read the project itself, including whether it is company-managed or team-managed |
 | `write:jira-work` | Create and edit issues, set field values and parent links |
 | `read:jira-user` | Optional. Only fills in the "Authenticated as" line, or if the writer must look up users |
 

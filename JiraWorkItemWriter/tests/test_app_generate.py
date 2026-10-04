@@ -81,9 +81,30 @@ class Generate(FieldsApp):
 
     def test_a_project_that_is_not_in_the_cache_is_named(self):
         self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        self.script()  # a project missing from the cache makes the app ask Jira again; DEMO is still not configured
         r = self.generate(key="DEMO-1")
         self.assertEqual(r.status_code, 400)
         self.assertIn("DEMO / Story is not in field_ids.json", r.get_json()["error"])
+
+    def test_a_project_missing_from_the_cache_is_rebuilt_live_never_read_from_a_stale_entry(self):
+        stale = json.loads(json.dumps(SAVED))
+        stale["projects"] = {"OTHER": stale["projects"]["TRASH"]}  # a cache that lacks TRASH
+        self.cache.write_text(json.dumps(stale), encoding="utf-8")
+        self.script()
+        data = self.generate().get_json()
+        self.assertTrue(data["ok"], data)
+        self.assertEqual(json.loads(self.cache.read_text(encoding="utf-8")), SAVED)
+        self.assertTrue(self.fake.requests)  # it did ask Jira
+
+    def test_a_failed_project_is_named_and_not_guessed_from_an_old_cache(self):
+        stale = json.loads(json.dumps(SAVED))
+        stale["projects"] = {}  # what the check leaves when TRASH failed last time: no entry for it
+        self.cache.write_text(json.dumps(stale), encoding="utf-8")
+        self.script(fields=field_list(Phase=None))  # and it still fails now
+        r = self.generate()
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("field ids are unknown for TRASH", r.get_json()["error"])
+        self.assertIn("'Phase' does not exist", r.get_json()["error"])
 
     def test_the_request_is_a_v3_edit_with_adf_fields(self):
         self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
