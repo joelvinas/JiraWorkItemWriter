@@ -184,11 +184,12 @@ New `keys.py` and changes to `jira_payload.py`.
 ## Phase 7: Persistence
 
 New `store.py` (SQLite, git-ignored file).
-- `issue_map`: proposed_key (PK), jira_key, jira_id, issue_type, project, created_at, upload_id (GUID), last_pushed_text_hash.
+- `issue_map`: proposed_key (PK), jira_key, jira_id, issue_type, project, created_at, upload_id (GUID).
+- `snapshot` (uid GUID primary key, issue_id, issue_key, entry_date, event; unique on issue_id + entry_date) and `snapshot_field` (uid, field_id, field_value, value_hash; primary key uid + field_id): one parent row per write, one child row per managed field, never replaced, so the history is kept. See ADR decision 12.
 - `pending_refs`: source_proposed_key, target_proposed_key (an Epic whose text mentions one not created yet).
 - `pending_links`: link type, inward and outward proposed keys, status.
 - Methods are small and transactional. No ORM.
-- Hash is SHA-256 of the field text last written, used for the overwrite guard in Phase 8. The Jira-XML fingerprint from README v5 stays on the roadmap.
+- A new `snapshots.py` takes a `GET /rest/api/3/issue/{key}` response and records the managed fields (`summary`, `description`, the configured custom fields for the issue type, `parent`) as one snapshot with one row per field; compares the latest snapshot with Jira's current state field by field, optionally only for the fields about to be overwritten; and labels a difference "words changed" or "formatting only" by flattening both values on the spot. It replaces the XML fingerprint from README v5: the XML view is not available through the gateway (401), and the approach was measured on TRASH (ADR decision 12).
 
 **Tests:** round trip, uniqueness, pending queries both directions, survives restart.
 **Done when:** the Phase 8 flow can run against it.
@@ -214,7 +215,7 @@ Routes and UI.
   2. Pre-check Jira for a duplicate (JQL on summary in the project) and the local map; stop and ask if found.
   3. `POST /rest/api/3/issue` with project, issue type and mapped fields (ADF for multi-line text). Never retried automatically.
   4. Store key and ID; mark references pointing at this Epic's proposed key as resolvable.
-  5. For each earlier Epic whose text referenced it: re-render and `PUT`, after the overwrite guard (read the field from Jira, compare its hash with `last_pushed_text_hash`; if different, show it and ask).
+  5. For each earlier Epic whose text referenced it: re-render and `PUT`, after the overwrite guard (`GET` the issue and compare only the fields about to be overwritten with the latest snapshot; if they differ, record an `observed` snapshot, show what Jira says now against what was last written, and ask). After every write, `GET` the issue again and record a new snapshot.
 - Show the request body before sending, as the current app does (editable JSON and a confirm dialog).
 
 **Tests:** forward references stay pending then resolve; earlier Epic updated once; duplicate detected; guard blocks overwrite after a manual edit; a 5xx on create is not retried.

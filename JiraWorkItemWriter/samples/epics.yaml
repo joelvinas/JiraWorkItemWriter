@@ -1,0 +1,489 @@
+epics:
+  # ---------------------------------------------------------------- PHASE 1
+  - key: "@@Epic-01@@"
+    summary: "Platform Foundation: Local Stack, Hellbender Environment and Postgres Bookkeeping"
+    description: |
+      The shared environment every other epic runs on. The application is split: Streamlit, the
+      orchestration service and Postgres run locally in Docker on localhost, while Spark-heavy work
+      (profiling, the scrub run, validation sweeps) runs on the Hellbender university HPC cluster as
+      Slurm batch jobs using cluster-provided Spark modules, with raw and curated data on the cluster's
+      research storage.
+
+      IN SCOPE: (1) Confirm and pin ONE matching PySpark/Spark/Hadoop version pair (the instructor modules
+      are pyspark 3.5.1, spark 4.2.0, hadoop 3.4.0, whose major versions disagree) and use the same pair
+      locally and on the cluster. (2) Local Docker setup for Streamlit, the orchestration service and
+      Postgres. (3) Hellbender job conventions: Slurm batch jobs only, never the login node, module-based
+      Spark, access via VPN/SSH key/OnDemand. (4) The file-based handoff between the two sides: cluster
+      jobs write outputs (profiles, manifest artifacts, run metrics) as files; a local load step registers
+      them in Postgres. Cluster jobs are NOT assumed able to write to the local Postgres or call external
+      APIs, so all Anthropic API calls run locally. This epic builds the generic handoff and load
+      mechanism only. (5) Postgres instance, schema-migration mechanism and connection configuration.
+      (6) A mechanism for copying the curated Parquet dataset from cluster storage to the local machine.
+      (7) A repeatable off-cluster backup copy of manifests, the query log and aggregated Parquet outputs,
+      because cluster storage has only short-lived snapshots and no real backup. (8) A config/schema-object
+      pattern so dataset field names never appear hardcoded in orchestration logic.
+
+      OUT OF SCOPE: the specific tables owned by the scrub (@@Epic-02@@, @@Epic-03@@), capability (@@Epic-04@@, @@Epic-05@@) and runtime (@@Epic-06@@, @@Epic-07@@) epics (each epic creates
+      its own tables on top of this migration mechanism); CI/CD, image registry and environment isolation (@@Epic-17@@ and @@Epic-18@@); always-on hosting, user identity and production concurrency (Phase 4, plan only); a
+      Hellbender-hosted runtime Spark session (optional, connectivity unconfirmed).
+
+      FORWARD-COMPATIBILITY: paths, connection strings and credentials must come from per-environment
+      configuration, never hardcoded, so Phase 3 environment isolation (@@Epic-18@@; separate Postgres and storage
+      paths per environment) is an extension rather than a rewrite. Spark sessions must be created through
+      a single factory so later per-request session isolation can replace the shared session without
+      touching callers.
+    phase: "Phase 1"
+    document_section_reference: "§3 High-Level Architecture, §3.1 Deployment topology (Hellbender constraints), §13 Tech Stack Notes, §14 Kickoff Prompt (deployment and Spark-version notes)"
+    relative_complexity_note: "Mostly environment and decision work, but several unconfirmed assumptions (Spark pair, cluster-to-local connectivity, container support on cluster) can ripple into every other epic."
+
+  - key: "@@Epic-02@@"
+    summary: "Source Extract Acquisition, Schema Profiling and Scrub Policy Bootstrap"
+    description: |
+      The first half of the data scrub layer: turning a raw feed into a binding cleaning policy. Core
+      principle: PROFILING REPORTS CONDITIONS, REGISTRATION DECIDES POLICY. Profiling only produces
+      objective statistics (types, min/max, null rates, distinct categorical values). A separate
+      registration step converts that profile into explicit column-by-column decisions (keep/drop, null
+      handling, type casting, allowed values, date formats, case rules, etc.). Only the registered
+      decision may reach the daily scrub job. E.g. a column with 22% nulls is not automatically dropped;
+      registration may validly decide to keep it.
+
+      SCOPE LIMIT: this epic targets the CFPB dataset only; making acquisition, profiling and the policy
+      model dataset-agnostic is deliberately a later step.
+
+      IN SCOPE: (1) Acquire a full extract of the CFPB Consumer Complaint Database (about 17-20M rows,
+      one row per complaint, unique key Complaint ID) via bulk download or the public API (to be decided),
+      landed on cluster storage as the raw input. The same acquisition step is reused by each later scrub
+      run. (2) A PySpark profiling extractor for the CFPB dataset, runnable on the cluster. The capability bootstrap (@@Epic-04@@) reuses it against the curated dataset. (3) The scrub-policy data model (a dataset-level
+      policy holding per-column rules, including fields for later-phase options such as duplicate keys,
+      primary-key flag and retain-rejected-records) and its versioned persistence as the scrub manifest in
+      Postgres, one row per version. (4) The registration step producing the first manifest from the
+      profile; LLM assistance is permitted but the persisted manifest is the only binding artifact.
+      (5) A manually triggered full re-registration job.
+
+      OUT OF SCOPE: executing the policy against data (@@Epic-03@@); the free-text consumer-narrative field (excluded in all phases through Phase 3); automated gating of manifest changes (@@Epic-11@@); duplicate and primary-key enforcement (@@Epic-09@@); generalizing acquisition, profiling or the policy model to other datasets (a later step).
+
+      FORWARD-COMPATIBILITY: the policy model must include the Phase 2 fields from day one (deduplicate,
+      duplicate keys, primary key, retain-rejected-records) even though unenforced, and manifest versions
+      must remain immutable and rollback-able so Phase 2 gating (@@Epic-11@@) can sit in front of them without
+      restructuring.
+    phase: "Phase 1"
+    document_section_reference: "§1 Data Source, §4 Data Scrub Layer intro, §4.2 Scrub manifest schema, §14 Kickoff Prompt step 1"
+    relative_complexity_note: ""
+
+  - key: "@@Epic-03@@"
+    summary: "Nightly Scrub Engine and Curated Dataset Production"
+    description: |
+      The second half of the scrub layer: a deliberately simple, config-driven job that applies the current
+      scrub manifest to a fresh FULL extract and overwrites the curated Spark dataset (Parquet). Each run
+      is a complete reload with no incremental loading, diffing or cross-day reconciliation. No business
+      logic may be hardcoded; everything comes from the manifest. On the cluster it runs as a Slurm batch job.
+
+      IN SCOPE: the Phase 1 cleaning operations, applied in a fixed order and only where the manifest
+      configures them: column-name normalization, column drop, type casting, whitespace trim,
+      empty-string-to-null, null handling (keep / drop_row / fill), categorical case normalization, date
+      parsing with per-column formats, numeric validation and range constraints, boolean normalization,
+      allowed-value FLAGGING, and data-quality metrics. Unparseable or wrong-type values are always
+      rejected; in this phase rejected rows (including drop_row outcomes) are dropped and counted per
+      column per run. Unexpected categorical values are NOT dropped: they are accepted and recorded as
+      pending approval, grouped by column and distinct value with a row count, except for columns above
+      the max-reviewable-distinct-values threshold (default 250), which are exempt. Produces and persists
+      run records (dataset, dataset_version with an as-of date, etl_run, etl_quality_metrics, pending_value),
+      written as files on the cluster and registered in Postgres by the local load step, each keyed to the
+      manifest version applied. There is no pre-commit validation gate; quality metrics are reviewed by hand.
+
+      OUT OF SCOPE: duplicate detection, primary-key validation and import-error retention (@@Epic-09@@); the approval workflow and allowed-value list maintenance (@@Epic-10@@); automated manifest gating (@@Epic-11@@); scheduling automation (@@Epic-19@@); schema-change comparison and capability re-check (@@Epic-16@@).
+
+      FORWARD-COMPATIBILITY (check these; each could force a rewrite): (a) build the operations as an ordered
+      pipeline where duplicate removal and key validation (@@Epic-09@@) can be inserted without restructuring; (b) route
+      all rejected rows through ONE rejection handler that today drops-and-counts, and capture the failing
+      rule and offending row at that point now, so Phase 2 (@@Epic-09@@) can redirect them to an import-error table
+      without re-plumbing; (c) give pending_value a status from the start (pending/approved/rejected) so approval (@@Epic-10@@) can be added without a table redesign; (d) read allowed-value lists from the manifest at run
+      time, never baked into code.
+    phase: "Phase 1"
+    document_section_reference: "§4.1 Cleaning operations toolbox (ops 1-10, 13, 14 flagging, 15 drop, 16), §4.3 Nightly scrub execution, §4.4 Data as-of versioning, §4.5 Unexpected categorical values, §4.6 Rejected records (Phase 1), §14 Kickoff Prompt step 2"
+    relative_complexity_note: "Heavier lift: many operations plus the Postgres/file-handoff bookkeeping, and the extension-point requirements are easy to get wrong."
+
+  - key: "@@Epic-04@@"
+    summary: "Capability Bootstrap: Candidate Question Generation and Function Abstraction"
+    description: |
+      Decides which questions the clean data can answer, and distills that into a small set of reusable
+      functions. Runs against the CURATED dataset only, never raw input. The 50 generated questions are
+      raw material; the product is the abstracted function set.
+
+      IN SCOPE: (1) Profile the curated dataset (reusing the profiling extractor from @@Epic-02@@). (2) An Anthropic API call, run locally from the cluster-produced profile, that returns 50
+      candidate records as structured JSON, grounded strictly in the schema and profile. Each record has:
+      question, parameterized SQL template, static chart spec, Power BI chart spec, narrative template with
+      placeholders. (3) Abstraction of the 50 candidates into a small set of parameterized functions (e.g.
+      aggregate by dimension, trend over time, top N, share of total, cohort compare), each with documented
+      purpose, parameter schema, fixed output schema, and linked chart/narrative guidance. Narrative
+      templates and their placeholders are fixed here, at bootstrap time, because runtime result shaping
+      depends on that. (4) A manually triggered, rerunnable full-regeneration job (infrequent).
+
+      OUT OF SCOPE: EXPLAIN validation and persisting the manifest (@@Epic-05@@); anything at runtime (@@Epic-06@@ and @@Epic-07@@); any handling of free-text consumer narratives; the schema-change-triggered re-check (@@Epic-16@@); human authoring of functions (@@Epic-20@@).
+
+      FORWARD-COMPATIBILITY: (a) function output schemas should return the grain that supports slicing
+      (one row per combination of dimensions, measure as a numeric column), not results already narrowed
+      to one filter value, because the Power BI reports (@@Epic-14@@) need to slice them; (b) the generation step
+      should accept an existing catalog as input so the Phase 3 re-check (@@Epic-16@@) can ask "what has become possible"
+      without discarding existing functions.
+
+      OPEN POINT FOR STORY PREP: share-of-total (and any other whole-population) functions need the
+      full result set to compute a correct total, but the runtime (@@Epic-06@@) applies LIMIT N to
+      every query. The function's SQL template and output schema must be defined consistently with
+      whatever is settled there (see the open points in @@Epic-06@@). Settle this before stories for
+      these functions are written.
+    phase: "Phase 1"
+    document_section_reference: "§5 Capability Bootstrap Pipeline (generation and abstraction stages), §5.1 Reruns, §6 Function / Capability Catalog (function shapes), §14 Kickoff Prompt step 3a-3c"
+    relative_complexity_note: "Heavier lift: prompt design and a judgment-heavy abstraction step; quality is hard to verify mechanically."
+
+  - key: "@@Epic-05@@"
+    summary: "Capability Manifest: Function Records, EXPLAIN Validation and Versioned Persistence"
+    description: |
+      Turns abstracted functions into the trusted, pre-validated catalog that the runtime LLM calls rely on.
+      Nothing is offered to the runtime unless it has passed validation here.
+
+      IN SCOPE: (1) The function-record model with fields: function_id, purpose, parameter_schema,
+      output_schema (fixed columns and types; an empty result is the same schema with zero rows),
+      sql_template, chart_spec (static and Power BI), narrative_template, source (llm_generated or
+      human_authored; all llm_generated in Phase 1) and status (active or inactive). (2) A validator that
+      runs Spark EXPLAIN on each template across a representative set of parameter values, drawn from the
+      curated profile; only passing functions are committed as active. (3) Versioned persistence of the
+      capability manifest in Postgres, one row per version, so a bad update can be rolled back and every
+      log row traces to a manifest version. (4) Recording, with each manifest version, the curated schema
+      (columns and types) it was built against. (5) Producing the compact manifest summary of ACTIVE
+      functions that the runtime attaches as system context.
+
+      OUT OF SCOPE: generating or abstracting candidates (@@Epic-04@@); the runtime calls (@@Epic-06@@); comparing schemas after each scrub and re-checking functions (@@Epic-16@@); the human-authoring workflow (@@Epic-20@@), though the record model must already support it.
+
+      FORWARD-COMPATIBILITY: (a) functions are only ever set inactive, never deleted; (b) the status model
+      must be extensible beyond active/inactive, because Phase 3 (@@Epic-16@@) proposes newly possible functions "for
+      review" rather than activating them, and a model with only two states would need rework; (c) the
+      stored schema fingerprint is what lets Phase 3 (@@Epic-16@@) detect structural change without rebuilding anything.
+    phase: "Phase 1"
+    document_section_reference: "§5 Capability Bootstrap Pipeline (validation and manifest stages), §6 Function / Capability Catalog (function record fields), §10 Safety, Validation, Grounding (pre-validated templates, manifest versioning), §14 Kickoff Prompt step 3d-3e"
+
+  - key: "@@Epic-06@@"
+    summary: "Runtime Orchestration: Router, SQL Builder, Safety Guardrails and Query Log"
+    description: |
+      The service that answers a natural-language question using exactly two LLM calls, and never freehand
+      SQL. A small stateless Python orchestration service, separate from the Streamlit process.
+
+      IN SCOPE: (1) Call 1, the Router: given the question and the active-function manifest summary,
+      returns canBeDeterminedYN, chosenFunction, resolvedParams and bestGraphTool. A lower-cost model is
+      acceptable here. (2) When canBeDeterminedYN is false, return a friendly "can't answer that from this
+      data" outcome; this is NOT worked around by prompt tricks. (3) Call 2, the SQL Builder: binds the
+      router's parameters into the chosen function's pre-validated template, EXPLAIN-validates the bound
+      SQL, and returns it; it never composes new SQL. A stronger model is suitable here. (4) Execution on a
+      single shared, long-lived local Spark session over a local copy of the curated Parquet, using a
+      read-only role, with LIMIT N on every query. (5) The anonymous per-request query log in Postgres
+      (question, function, parameters, resulting SQL, manifest version, dataset version and as-of date,
+      timestamp, event_uuid, parquet_file_path).
+
+      OUT OF SCOPE: shaping the dataframe into charts and narrative (@@Epic-07@@); the UI (@@Epic-08@@); contract tests for model upgrades (@@Epic-17@@); a Hellbender-hosted Spark session; suggesting nearby answerable questions (Phase 3); user/session identity and per-user session isolation (Phase 4).
+
+      FORWARD-COMPATIBILITY: acquire the Spark session through a provider/factory (the shared session is
+      a demo choice); leave room in the query log for session/user identity columns without a table
+      rewrite; keep dataset field names in config, not code, since a later phase points this at other datasets.
+
+      OPEN POINTS FOR STORY PREP: (1) LIMIT N on every query versus whole-population functions. A
+      share-of-total function needs the full total to compute a correct share, and a blanket LIMIT N
+      applied before aggregation would distort it (see @@Epic-04@@). Story prep must settle how the
+      limit applies, for example limiting only the rows returned after any total is computed, or
+      exempting such functions. (2) Whether Call 2 needs an LLM. As specified, the SQL Builder only
+      binds already-resolved parameters into a pre-validated template and EXPLAIN-validates the result;
+      if the binding is pure substitution, deterministic code may do it. Story prep must decide whether
+      Call 2 is an LLM call or deterministic code, and keep EXPLAIN validation of the bound SQL either
+      way.
+    phase: "Phase 1"
+    document_section_reference: "§3 High-Level Architecture (query_log, Postgres bookkeeping), §7 Runtime Request Flow (Call 1 and Call 2 contracts), §10 Safety, Validation, Grounding, §13 Tech Stack Notes, §14 Kickoff Prompt (runtime notes)"
+    relative_complexity_note: "Heavier lift: safety-critical SQL binding and validation, plus the router prompt contract."
+
+  - key: "@@Epic-07@@"
+    summary: "Deterministic Result Shaper and Aggregated Parquet Output"
+    description: |
+      Converts the dataframe returned by a query into everything the front end and later Power BI need,
+      with NO LLM call. This works because every function has a fixed output schema and a narrative
+      template whose placeholders were fixed at capability bootstrap time; filling them is arithmetic
+      (e.g. which category is on top, percentage difference).
+
+      IN SCOPE: (1) Build static chart data (chart type, x, y) from the dataframe per the function's chart
+      spec. (2) Build the tabular dataset shape intended for Power BI. (3) Fill the function's narrative
+      template with computed values. (4) Attach the data as-of date. (5) Handle an empty result (same
+      schema, zero rows) gracefully. (6) Write the aggregated output as aggregated_<event_uuid>.parquet
+      (Parquet chosen for type preservation, columnar reads and compression) and record its path against
+      the matching query-log row, so a result can be reopened later exactly as produced. (7) Hook into the off-cluster backup copy (@@Epic-01@@) for these files.
+
+      OUT OF SCOPE: rendering charts (@@Epic-08@@); loading Parquet into the Power BI service (@@Epic-13@@);
+      any LLM-generated narrative.
+
+      FORWARD-COMPATIBILITY: the Parquet output should be a tidy table (one row per combination of
+      dimensions, measure as a numeric column) with event_uuid as a column on every row, because the Power BI data delivery work (@@Epic-13@@) plans one Power BI dataset per function holding many runs, filtered by event_uuid. Doing this now
+      avoids reshaping every stored output later.
+    phase: "Phase 1"
+    document_section_reference: "§7 Runtime Request Flow (Result Shaper), §8 Storage Layer (Parquet), §4.4 Data as-of versioning, §9 (How function outputs feed Power BI), §14 Kickoff Prompt"
+
+  - key: "@@Epic-08@@"
+    summary: "Streamlit Chat Front End with Static Charts and Data As-Of Display"
+    description: |
+      The user-facing application for Phases 1-3: a Streamlit chat interface running locally in Docker.
+
+      IN SCOPE: (1) Chat interaction using Streamlit chat input and message components, calling the
+      orchestration service. (2) Rendering the narrative text and the static chart (matplotlib or Plotly,
+      PNG/SVG) inline in the response; this static rendering is the full visualization scope of Phase 1.
+      (3) Showing the data as-of date with every result, and showing the friendly message when a question
+      cannot be answered. (4) Reopening a previously produced result in a later session from its stored
+      Parquet output and log record, showing the as-of date it was produced against, so users can tell when
+      the underlying data has changed rather than assuming the system is broken. (5) Showing the as-of
+      date when an old question is re-run.
+
+      OUT OF SCOPE: Power BI reports or embedding (@@Epic-13@@, @@Epic-14@@ and @@Epic-15@@); login, user identity or per-user history
+      (Phase 4); admin screens for pending values or import errors (@@Epic-10@@ and @@Epic-12@@); the service logic behind the chat (@@Epic-06@@ and @@Epic-07@@).
+
+      FORWARD-COMPATIBILITY: put chart rendering behind a small renderer abstraction keyed on the router's
+      bestGraphTool value, so Power BI views can be added alongside static charts in Phase 2 (@@Epic-14@@ and @@Epic-15@@) without
+      reworking the response layout.
+    phase: "Phase 1"
+    document_section_reference: "§9 Visualization Layer (static charts), §4.4 Data as-of versioning (UI behavior), §8 Storage Layer (drill-down), §13 Tech Stack Notes (front end), §14 Kickoff Prompt"
+
+  # ---------------------------------------------------------------- PHASE 2
+  - key: "@@Epic-09@@"
+    summary: "Scrub Hardening: Duplicate Detection, Primary-Key Validation and Rejected-Record Retention"
+    description: |
+      Adds the scrub operations deliberately deferred from Phase 1, so the scrub pipeline protects record
+      integrity and no longer silently discards bad rows.
+
+      IN SCOPE: (1) Dataset-level duplicate detection and removal, keyed on the manifest's duplicate-keys
+      setting. (2) Primary-key validation (e.g. Complaint ID), including defined behavior for null or
+      violating keys; in Phase 1 a null key is handled only through the column's null-handling setting.
+      (3) Retention of rejected records: when the manifest's retain-rejected-records setting is on, rejected
+      rows (unparseable values, drop_row outcomes, key and duplicate failures) are written to an
+      import_error table in Postgres recording the offending row, the failed rule, the run and the manifest
+      version, while still being excluded from the curated dataset. (4) Extending the quality metrics for
+      the new operations.
+
+      OUT OF SCOPE: the screen for reviewing, fixing or confirming rejected records (@@Epic-12@@); the approval workflow for unexpected categorical values (@@Epic-10@@); automated manifest gating (@@Epic-11@@).
+
+      NOTE: this builds on, and must plug into, the extension points left by the Phase 1 scrub engine, @@Epic-03@@ (ordered operation pipeline and single rejection handler); it should not restructure the pipeline.
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2), §4.1 Cleaning operations toolbox (ops 11, 12, 15), §4.3 Nightly scrub execution, §4.6 Rejected records and the import-error table"
+
+  - key: "@@Epic-10@@"
+    summary: "Pending-Value Approval Workflow and Allowed-Value List Maintenance"
+    description: |
+      Gives an administrative user the means to resolve unexpected categorical values. In Phase 1 these
+      values are accepted into curated data and recorded as pending, but nobody can act on them. A new
+      value may be a genuine new category (a never-seen company) or a malformed variant of a known one
+      ("Missouri" where "MO" is expected).
+
+      IN SCOPE: (1) An admin workflow that lists pending values, GROUPED BY DISTINCT VALUE per column
+      (one new company name on many rows is a single decision), with row counts. (2) Recording the
+      decision against each pending value. (3) Maintenance of each column's evolving allowed-value list in
+      the scrub manifest as approvals occur, producing a new manifest version. (4) Respecting the
+      high-cardinality exemption (columns above the max-reviewable threshold are never queued).
+
+      OUT OF SCOPE: structural schema-change handling (@@Epic-16@@); value drift deliberately does NOT trigger a capability re-check. The import-error review screen (@@Epic-12@@); automated manifest gating (@@Epic-11@@); user identity and role-based access (Phase 4).
+
+      OPEN POINT FOR STORY PREP: the document does not specify the interface form (e.g. a Streamlit admin
+      page) or what rejecting a value means for rows already in curated data; these should be settled when
+      stories are written.
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2), §4.1 (op 14), §4.5 Unexpected categorical values: accept, flag, approve, §10 Safety (scrub manifest gating), §11 (manifest maintenance ownership)"
+
+  - key: "@@Epic-11@@"
+    summary: "Automated Gating on Scrub Manifest Changes"
+    description: |
+      Replaces Phase 1's manual review with automated protection against a bad scrub policy change. In
+      Phase 1 a manifest that misbehaves (for example, a type cast that turns a whole column into nulls) is
+      noticed only because a person reads the quality metrics after a run.
+
+      IN SCOPE: an automated check that evaluates a proposed manifest version against quality-metric
+      signals (such as null rates, dropped-row counts and pending-value counts compared with the previous
+      accepted run) and blocks or flags its promotion to the current version when it looks harmful, with
+      the outcome recorded against the manifest version. Builds on the existing manifest versioning and rollback (@@Epic-02@@).
+
+      OUT OF SCOPE: the approval workflow for categorical values (@@Epic-10@@); CI/CD gates on code (@@Epic-17@@); capability-manifest validation (@@Epic-05@@, already EXPLAIN-based).
+
+      NOTE: the document names this item but does not define thresholds or mechanism, so story prep must
+      define the concrete checks.
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2, smarter gating), §10 Safety, Validation, Grounding (Scrub manifest gating)"
+    relative_complexity_note: "Comparatively small but underspecified; the main risk is deciding what 'harmful' means."
+
+  - key: "@@Epic-12@@"
+    summary: "Import-Error Management View"
+    description: |
+      A management view over the import_error table so a person can deal with rejected records instead of
+      only knowing they exist.
+
+      IN SCOPE: viewing rejected records with the offending row, the rule it failed, the run and the
+      manifest version; and the actions of fixing a record manually, or confirming that dropping it is
+      correct.
+
+      OUT OF SCOPE: producing and storing the rejected records (@@Epic-09@@); approval of unexpected categorical values (@@Epic-10@@); Phase 4 access control.
+
+      TIMING NOTE: the document states this view is built in Phase 2 or Phase 3 and leaves the choice open
+      (Phase 3 if not delivered in Phase 2). It depends on the import_error table that @@Epic-09@@ creates.
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2 and Phase 3), §4.6 Rejected records and the import-error table"
+    relative_complexity_note: "Comparatively mechanical once the import_error table exists."
+
+  - key: "@@Epic-13@@"
+    summary: "Power BI Data Delivery: Getting Aggregated Outputs into the Power BI Service"
+    description: |
+      The plumbing that lets Power BI web (the Power BI service, not Desktop) read the aggregated query
+      outputs. Cluster storage is not directly readable by the cloud service, so this is a real design
+      decision, taken at the start of the Power BI work in Phase 2.
+
+      IN SCOPE: (1) Choose and implement the route, for example a push-dataset API, or files placed where
+      the service can read them on a schedule (possibly via a gateway). (2) One Power BI dataset per
+      function shape, holding many runs, with event_uuid as a column so each report filters to the run
+      being viewed. (3) Preserving the tidy-table, sliceable grain of function outputs. (4) The Power BI
+      Pro licensing prerequisite and credentials handled through configuration, never committed.
+
+      OUT OF SCOPE: designing the reports themselves (@@Epic-14@@); dynamic visual selection (@@Epic-15@@);
+      Power BI Desktop (not part of the design); embedding capacity for unlicensed viewers (cost topic
+      in the Phase 4 plan).
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2A), §8 Storage Layer (Parquet), §9 Visualization Layer (How function outputs feed Power BI, open decision, Licensing and cost)"
+    relative_complexity_note: "Risk sits in the open delivery-route decision rather than volume of code."
+
+  - key: "@@Epic-14@@"
+    summary: "Fixed Power BI Reports per Function Shape and App Integration"
+    description: |
+      One pre-designed Power BI web report for each function shape in the catalog (e.g. a trend report, a
+      top-N report, a share-of-total report), with a fixed pre-scripted layout, fed by the datasets set up in @@Epic-13@@. Building these first establishes what a good visual looks like per function
+      type, which @@Epic-15@@ needs either way.
+
+      IN SCOPE: designing and publishing the fixed reports, filtered to a single run by event_uuid; and
+      surfacing the right report from the chat application next to the static chart (the router's
+      bestGraphTool selects the view). Whether the report is linked or embedded is decided in story prep,
+      noting that Pro licenses cover authors and viewers but embedding for unlicensed users needs
+      additional capacity.
+
+      OUT OF SCOPE: the data delivery route (@@Epic-13@@); runtime-selected dynamic visuals (@@Epic-15@@).
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2A), §9 Visualization Layer (Power BI web fixed reports), §6 Function / Capability Catalog (chart_spec), §12 Cost model (licensing)"
+
+  - key: "@@Epic-15@@"
+    summary: "Power BI Dynamic Visualization"
+    description: |
+      Extends Power BI web from one fixed layout per function to a wider variety of visualization options
+      chosen dynamically at runtime, based on the shape of the result and the question.
+
+      IN SCOPE: a runtime mechanism choosing among a broader set of Power BI visuals for a result, building
+      on the fixed reports and data delivery already in place, and the router's bestGraphTool output; with
+      a safe fallback to the fixed layout for that function.
+
+      OUT OF SCOPE: the fixed per-function reports and delivery route (@@Epic-13@@ and @@Epic-14@@); LLM-generated freehand
+      SQL (never allowed); any change to the function catalog's output schemas.
+    phase: "Phase 2"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 2B), §9 Visualization Layer (Power BI web dynamic visualization)"
+    relative_complexity_note: "Document describes the goal only; scope detail is thin, so expect decisions to be made in story prep."
+
+  # ---------------------------------------------------------------- PHASE 3
+  - key: "@@Epic-16@@"
+    summary: "Post-Scrub Schema-Change Detection and Capability Re-Check"
+    description: |
+      Keeps the function catalog honest when the data's structure changes. After each scrub run, compare
+      the new curated dataset's schema with the schema the current capability manifest was built against.
+
+      IN SCOPE: (1) The comparison. A schema change is ONLY a column added, removed or retyped; column
+      order alone and categorical value drift are NOT changes. (2) If unchanged, nothing further runs.
+      (3) If changed: re-validate every existing function (including human-authored ones) with EXPLAIN
+      against the new schema; set failures to inactive (never delete); re-run the capability bootstrap to
+      find functions that have become possible; propose those new functions for human review rather than
+      activating them automatically. (4) Hooking this into the end of each scrub run.
+
+      OUT OF SCOPE: the initial bootstrap (@@Epic-04@@ and @@Epic-05@@); full manual regeneration of questions (@@Epic-04@@) and full re-registration of the scrub manifest (@@Epic-02@@), both separate manual, infrequent jobs; scheduling and deploying the refresh job (@@Epic-19@@); the approval workflow for value drift (@@Epic-10@@).
+
+      NOTE: the Phase 1 kickoff prompt lists a schema comparison step in the Phase 1 build order, but the
+      delivery plan assigns it to Phase 3. This epic follows the delivery plan.
+    phase: "Phase 3"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 3), §5.2 Schema-change trigger, §11 (Data refresh job, post-scrub schema comparison), §14 Kickoff Prompt step 4"
+    relative_complexity_note: "Touches the capability manifest model, the bootstrap and the scrub run together."
+
+  - key: "@@Epic-17@@"
+    summary: "CI Pipeline: Branch Protection, Quality Gates and Test Layers"
+    description: |
+      The continuous-integration half of the Phase 3 CI/CD pipeline, covering both the local application
+      code and the Hellbender Spark job code.
+
+      IN SCOPE: (1) GitHub branch protection: pull requests required, at least one peer approval, required
+      passing status checks, all review conversations resolved, force pushes disabled. (2) Pipeline stages
+      from lint/type-check through unit tests and the catalog validation sweep, up to the build step.
+      (3) Test layers: unit tests per SQL template (parameter binding, null/empty categorical edge cases);
+      an integration test re-running the EXPLAIN validation sweep against the live CFPB schema on every
+      catalog change; contract tests for the router and SQL-builder calls using fixed questions and
+      expected outputs against a pinned model version, to catch drift on model upgrades; snapshot tests for
+      static chart rendering.
+
+      OUT OF SCOPE: Docker images, registry, deployment, health checks and rollback (@@Epic-18@@); Hellbender job deployment (@@Epic-19@@).
+    phase: "Phase 3"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 3), §11 Phase 3: CI/CD Pipeline (branch protection and quality gates, test layers, pipeline stages)"
+
+  - key: "@@Epic-18@@"
+    summary: "Containerization, Environment Isolation, Deploy Automation and Rollback"
+    description: |
+      The continuous-delivery half for the local components (Streamlit, orchestration service, Postgres).
+
+      IN SCOPE: (1) Docker images for each local component, stored in a container registry (Azure
+      Container Registry or GitHub Packages, a choice to be made), so development and demo run identical
+      images. (2) A secrets store injecting API keys, database connection strings and Power BI credentials
+      per environment at runtime; nothing sensitive is committed. (3) Environment isolation: staging and
+      demo/production kept separate, with separate Postgres instances, separate dataset and output storage
+      paths, and manifests versioned per environment. Staging jobs point only at staging data. (4) Deploy
+      to staging, an end-to-end smoke test running canonical questions, a MANUAL sign-off, then promote.
+      (5) Automated post-deploy health checks that roll back to the previous stable image on failure.
+      (6) Monitoring, logging and telemetry for performance, deployment issues and exceptions, independent
+      of the application query log.
+
+      OUT OF SCOPE: the CI quality gates and tests (@@Epic-17@@); Hellbender job packaging and the data refresh job (@@Epic-19@@); always-on production hosting (Phase 4 plan only).
+
+      NOTE: relies on the Phase 1 foundation (@@Epic-01@@) using configuration-driven paths and connections.
+    phase: "Phase 3"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 3), §11 Phase 3: CI/CD Pipeline (secrets, containerization and registry, environment isolation, pipeline stages, health checks and rollback, monitoring), §13 Tech Stack Notes"
+    relative_complexity_note: "Heavier lift: spans secrets, environments, deploy automation and rollback."
+
+  - key: "@@Epic-19@@"
+    summary: "Hellbender Job Deployment and Automated Data Refresh Job"
+    description: |
+      Deploys and automates the cluster-side work, which uses different mechanics from the Docker-based
+      local side.
+
+      IN SCOPE: (1) Package the Spark job scripts and Slurm job definitions as versioned deployables using
+      the cluster's modules, NOT Docker images, unless container support on the cluster is confirmed.
+      (2) Handle cluster credentials and SSH keys through the same secrets approach as the local components (@@Epic-18@@).
+      (3) Automate the data refresh job as a unit, separate from code CI/CD: the scrub run applying the
+      current manifest to a fresh full extract and replacing the curated dataset, the local load step
+      registering its outputs, and triggering the post-scrub schema comparison. (4) Deploy to staging
+      versus demo storage paths consistent with environment isolation (@@Epic-18@@). (5) Respect cluster limits (jobs
+      capped at 48 hours on the general partition; no always-on processes; Spark session started shortly
+      before each demo).
+
+      OUT OF SCOPE: the schema comparison and re-check logic itself (@@Epic-16@@); manual, infrequent
+      jobs (full question regeneration, full scrub-manifest re-registration), which stay manually
+      triggered; automated rollback beyond what the cluster side can support.
+    phase: "Phase 3"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 3), §3.1 Deployment topology (Hellbender constraints), §11 Phase 3: CI/CD Pipeline (containerization and registry, data refresh job)"
+    relative_complexity_note: "Several cluster facts (container support, partition class, connectivity) are unconfirmed and may reshape this work."
+
+  - key: "@@Epic-20@@"
+    summary: "Human-Authored Function Authoring and Registration Workflow"
+    description: |
+      The LLM's 50 questions are a starting catalog, not a complete one; a person may know questions the
+      model never considered. This epic gives a person a workflow to author a new catalog function and
+      register it.
+
+      IN SCOPE: authoring a function (purpose, parameters, output schema, SQL template, chart and narrative
+      templates); passing it through the same EXPLAIN validation gate as LLM-generated functions (@@Epic-05@@) before it
+      can become active; registering it in the versioned capability manifest with source set to
+      human_authored; and ensuring it is re-validated, and deactivated rather than deleted if it stops
+      validating, during schema-change re-checks (@@Epic-16@@).
+
+      OUT OF SCOPE: user identity, roles and permissions for who may author (Phase 4); suggesting nearby
+      answerable questions via similarity search (a separate Phase 3 enhancement, not included here); all
+      other Phase 4 enterprise-plan items, which are plan-only and not built.
+
+      NOTE: the document labels this Phase 3/4; this epic is treated as Phase 3, and only the build-able Phase 3 portion is in scope for the class project. The data model supports it from Phase 1 through the source field.
+    phase: "Phase 3"
+    document_section_reference: "§2 Phased Delivery Plan (Phase 3/4), §5 (generated set is a starting catalog), §5.2 Schema-change trigger (human-authored functions), §12 Later Phases (Human-authored functions)"

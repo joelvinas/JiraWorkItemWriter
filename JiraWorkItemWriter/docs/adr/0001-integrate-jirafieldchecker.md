@@ -54,7 +54,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 4. **Epic export** with real Jira keys written back: one file per Epic, one combined file, or both (decision 6).
 5. **Story level:** ingest `[key]_YAML.md`; verify the parent Epic exists and is an Epic; create under it; create links as both ends exist.
 6. **An instructions page** in the app, derived from `SETUP-service-accounts.md`: creating the two service accounts, finding the cloud ID, token scopes, filling in the `.env` files, verifying, and the grant-then-revoke routine for the admin account (decision 3).
-7. **SQLite persistence:** key map, push status, last-pushed fingerprints.
+7. **SQLite persistence:** key map, push status, and a field-by-field record of what Jira held after each write (decision 12).
 8. Tests against a mocked Jira, following `tests/test_payload.py` and `tests/test_app.py`.
 
 ### Out of scope
@@ -81,7 +81,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 - **Creating Epic B:** its own text is first rendered with every already-known key swapped in. Any reference to a not-yet-created Epic stays as the proposed key and is held as pending.
 - **After B exists:** the tool finds every earlier Epic whose text referenced B's proposed key, re-renders it, and `PUT`s the update. A later Epic therefore fixes up the earlier ones that pointed at it.
 - **Stories:** `dependencies` are held pending and created with `POST /issueLink` as soon as both stories exist. The Epic's stories are processed as a whole, so by the end of the Epic all links exist.
-- **Rendering** always starts from the original text with proposed keys, not from Jira's current text. Before overwriting, the tool compares Jira's current text with the fingerprint of what it last pushed. If someone edited the issue in Jira in the meantime, it stops and asks instead of overwriting.
+- **Rendering** always starts from the original text with proposed keys, not from Jira's current text. Before overwriting, the tool reads the issue from Jira and compares its managed fields with the snapshot taken after its last write (decision 12). If someone edited the issue in Jira in the meantime, it stops and asks instead of overwriting.
 - **Matching** is whole-token only, so `PROJ-Epic-1` never matches inside `PROJ-Epic-17`.
 - A payload with an unresolved key in a field **being sent** is refused, except for references deliberately held pending (shown as such in the review).
 
@@ -134,9 +134,28 @@ README v5 is provisional. The items below need correcting in it when this work l
   | `markdown-rendered` | Markdown pipe tables become real Jira tables; other text becomes paragraphs; `` `code` `` and `**bold**` become marks | Unit & Integration Test Specifications |
 
   **Decided:** the Implementation Prompt stays raw Markdown so it can be copied into an IDE agent exactly, even though it embeds the test-spec table verbatim; the same table in its own field renders as a grid. `markdown-rendered` deliberately covers only tables, inline code and bold; headings, lists and underscores stay literal text. The old `{noformat}` and `{{...}}` wrappers go away. The system fields (`summary`, `description`) are not in `config.json`; their layout stays in `field_map.json`.
-- Reading back, Jira returns ADF. The overwrite guard (decision 4) compares **flattened text**, not ADF JSON, so Jira normalising the JSON cannot cause a false "edited in Jira" alarm. A formatting-only change in Jira will not be noticed.
+- Reading back, Jira returns ADF. See decision 12 for how the app uses that to detect edits made in Jira.
 - Live check (TRASH): a plain-string description is refused with 400 ("not valid Atlassian Document Format"); creating an Epic and Stories with ADF, editing an Epic description to swap a proposed key for a real one, linking, and reading everything back all succeed with the writer's scopes. The 2,565-character Epic-01 description round-trips exactly.
 - JQL search (`/search/jql`) works on the writer credential, which the duplicate pre-check needs.
+
+**12. Edits made in Jira are detected from Jira's own JSON, field by field, not from XML.** README v5 planned to hash the issue's XML export. That view lives only on the site domain (`/si/jira.issueviews:issue-xml/...`); through the gateway, where service-account tokens work, it answers 401. `GET /rest/api/3/issue/{key}` works on the gateway, so the record of what we wrote is built from that JSON.
+- **What is stored: one record per write, and one record per managed field in it.**
+
+  ```
+  snapshot         uid (GUID, primary key) | issue_id | issue_key | entry_date | event
+  snapshot_field   uid (-> snapshot)       | field_id | field_value | value_hash      (primary key: uid + field_id)
+  ```
+
+  `issue_id` is Jira's numeric id, which never changes; `issue_key` (TRASH-12) is kept as it was at the time. `entry_date` is a UTC timestamp with sub-second precision, and (`issue_id`, `entry_date`) is unique. Two additions to the first sketch (proposed): the field rows point at their snapshot by `uid` instead of repeating the issue id and date, so two snapshots can never be confused if their timestamps collide; and `event` says why the snapshot was taken (`created`, `updated`, or `observed`, see below).
+- **The managed fields** are the ones configured for the issue type: `summary`, `description`, the custom fields in `config.json`, and `parent`. `field_value` is exactly what Jira returned for that field (a string, a parent key, or the ADF JSON, written as canonical JSON text), and `value_hash` is its SHA-256. A configured field that is empty in Jira is stored as `null`, not skipped.
+- **The baseline comes from Jira, not from what we sent.** After every write (create, or a fix-up `PUT`) the app reads the issue back with `GET` and records the managed fields as Jira returned them. Later reads are compared to that record, Jira to Jira, so it does not matter whether Jira would have reshaped what we sent.
+- **Comparison is field by field, on the fields that matter.** Anything that is not a managed field is never recorded and never compared: comments, labels, status, assignee, and any field added to Jira that is out of scope. A managed field with no earlier record (for example one added to `config.json` later) is "not tracked yet", not drift.
+- **The overwrite guard looks only at the fields it is about to overwrite.** A key-swap fix-up rewrites a description, so only the description is compared; someone changing the Phase field in Jira does not block it, while someone editing the description does. When the guard finds a difference it first records an `observed` snapshot of what Jira holds now, so the history shows the person's edit instead of quietly absorbing it, then shows what Jira says against what we last wrote, and asks.
+- **Updates by key add records, they do not replace them.** Each write is a new snapshot (a new `uid`); the latest `entry_date` for an `issue_id` is the baseline, and the earlier ones are the history. This covers the fix-up edits of Epics and the existing Story edit flow.
+- **Format-sensitive, with a readable label.** Values are compared exactly, so a change of formatting counts. When two values differ, the report flattens both ADF values to text on the spot to say "words changed" or "formatting only"; no separate text fingerprint is stored.
+- **Also available on demand:** a "check Jira against what we pushed" view over every issue we created. That delivers README v5's "is Jira current?" cross-check, which was a roadmap item.
+- **Measured on TRASH (writer account, real Jira):** stored ADF was identical to the ADF sent for every field we use, including the table, and repeated reads are byte-stable. Adding a comment or a label left every managed field unchanged (a whole-issue hash changed, which is why that is not used). A reworded summary, one changed word in the description, a changed cell in a table, a changed custom field, and the app's own key-swap edit were each seen as a change to exactly that field; making words bold changed only the stored ADF, not the flattened text.
+- **Known limits:** a link added by a person is not an edit of what we wrote and is ignored (links the app created are tracked separately); someone opening a field in Jira's editor and saving without changing it might make Jira rewrite the ADF, which would show as "formatting only", never as changed words.
 
 **10. `config.json` has two jobs and one name.** README v5 plans a `config.json` for the Jira domain, project name and project key (git-ignored). The Checker's `config.json` (copied into this repo) declares the custom fields and which issue types use them. These are merged into one file, with the field declarations as a section of it. The cloud ID and credentials stay in the `.env.*` files, never in `config.json`. **Decided:** `config.json` is git-ignored, because it is local to one tenant and not needed to replicate the repo. A tracked `config.example.json` is the template for new users (copy it to `config.json` and set the project key), as README v5 already describes. When the domain, project name and project key sections are added, they go into the example too. `field_map.json` keeps only YAML-key to field mapping and wiki `format`; IDs are looked up per project and issue type. If the gate cannot find a required field, the UI points to the instructions page and does not fall back to RTFD IDs.
 
