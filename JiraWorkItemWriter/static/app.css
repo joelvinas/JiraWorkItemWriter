@@ -291,3 +291,38 @@ dialog p { margin: 0 0 1.2rem; color: var(--muted); overflow-wrap: anywhere; }
 .check-row.warn .badge { background: var(--warn-bg); color: var(--warn-ink); }
 .check-row.fail .badge { background: var(--bad-bg); color: var(--bad); }
 .check-row.skipped .badge { background: var(--paper); color: var(--muted); }
+
+/* ---- epics page ---- */
+select { width: 100%; padding: 0.5rem 0.6rem; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.actions-list .note table.map { margin: 0.5rem 0; }
+.actions-list .note button { margin-top: 0.4rem; }
+
+/* ---- reconcile section ---- */
+#reconcile h3 { margin: 1.2rem 0 0.4rem; font-size: 1rem; }
+#reconcile details { margin: 0.4rem 0 0 1.6rem; }
+#reconcile .note { padding: 0.7rem 0.9rem; }
+td.pre { white-space: pre-wrap; max-width: 28rem; vertical-align: top; }
+dialog.danger { border: 2px solid var(--bad); }
+dialog.danger h2 { color: var(--bad); }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+
+/* ---- readability: code on dark, collapsed request, bordered list items ---- */
+details.request > summary { cursor: pointer; padding: 0.7rem 1.1rem; font-weight: 600; }
+.request pre.code {
+  margin: 0;
+  padding: 1rem 1.1rem;
+  background: #000;
+  color: #fff;
+  font: 0.83rem/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-x: auto;
+  max-height: 28rem;
+  overflow-y: auto;
+}
+#sameList > li, #differsList > li, #ambigList > li {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.7rem 0.9rem;
+  background: var(--surface);
+}
+.card { border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 1.1rem; background: var(--surface); margin-top: 1rem; }

@@ -288,6 +288,41 @@ class TheOverwriteGuard(SnapshotCase):
         self.assertEqual([s.event for s in history], ["created", "observed", "updated"])
         self.assertFalse(snapshots.check(self.store, ours, IDS).drifted)  # and Jira now matches the new baseline
 
+    def test_a_retry_after_a_blocked_attempt_is_blocked_again_not_waved_through(self):
+        """The observed snapshot records a person's edit; it must never become the baseline for the next write."""
+        self.baseline()
+        edited = issue(description=field_to_adf("a person rewrote the description", "text"))
+        first = guard(self.store, edited, IDS, only=["description"])
+        second = guard(self.store, edited, IDS, only=["description"])  # the user pressed the button again
+        self.assertTrue(first.blocked)
+        self.assertTrue(second.blocked)
+        self.assertEqual([c.field_id for c in second.comparison.changes], ["description"])
+
+    def test_the_same_observation_is_not_recorded_twice(self):
+        self.baseline()
+        edited = issue(description=field_to_adf("a person rewrote the description", "text"))
+        a = guard(self.store, edited, IDS, only=["description"])
+        b = guard(self.store, edited, IDS, only=["description"])
+        self.assertEqual(a.observed.uid, b.observed.uid)
+        self.assertEqual([s.event for s in self.store.snapshot_history("10051")], ["created", "observed"])
+
+    def test_a_further_edit_is_a_new_observation(self):
+        self.baseline()
+        guard(self.store, issue(summary="first edit"), IDS, only=["summary"])
+        guard(self.store, issue(summary="second edit"), IDS, only=["summary"])
+        self.assertEqual([s.event for s in self.store.snapshot_history("10051")], ["created", "observed", "observed"])
+
+    def test_the_baseline_is_our_last_write_even_when_observations_are_newer(self):
+        created = self.baseline()
+        guard(self.store, issue(summary="a person's edit"), IDS, only=["summary"])
+        result = self.check(issue(summary="a person's edit"))
+        self.assertEqual(result.baseline.uid, created.uid)
+        self.assertEqual([c.field_id for c in result.changes], ["summary"])  # still different from what we wrote
+
+    def test_only_observations_means_no_baseline(self):
+        snapshots.record(self.store, issue(), IDS, "observed")
+        self.assertFalse(self.check(issue()).has_baseline)
+
     def test_a_change_outside_the_fields_we_overwrite_does_not_block(self):
         self.baseline()
         g = guard(self.store, issue(**{PHASE: "Phase 2"}), IDS, only=["description"])

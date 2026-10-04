@@ -115,6 +115,19 @@ def render(text: str, key_map: dict[str, str]) -> str:
     return "".join(out)
 
 
+def mask(text: str, placeholder: str = "⟦key⟧") -> str:
+    """The text with every proposed key replaced by one placeholder, so two texts can be compared
+    without caring which issue a mention points at."""
+    if not isinstance(text, str) or not text:
+        return text
+    out, pos = [], 0
+    for start, end, _ in _scan(text):
+        out += [text[pos:start], placeholder]
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def render_value(value: Any, key_map: dict[str, str]) -> Any:
     """render() through nested mappings and lists. Anything that is not text is returned unchanged."""
     if isinstance(value, str):

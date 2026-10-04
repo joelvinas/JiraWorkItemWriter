@@ -66,7 +66,8 @@ class Setup(StoreCase):
         self.assertTrue(self.path.is_file())
         self.assertEqual(self.store.schema_version, SCHEMA_VERSION)
         tables = {r["name"] for r in self.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")}
-        self.assertEqual(tables, {"issue_map", "pending_ref", "pending_link", "snapshot", "snapshot_field"})
+        self.assertEqual(tables, {"issue_map", "pending_ref", "pending_link", "snapshot", "snapshot_field",
+                                  "adopted_field", "declined_match"})
 
     def test_the_snapshot_tables_have_the_agreed_columns(self):
         cols = lambda t: [r["name"] for r in self.sql(f"PRAGMA table_info({t})")]  # noqa: E731
@@ -403,20 +404,71 @@ class Snapshots(StoreCase):
         finally:
             conn.close()
 
-    def test_the_event_must_be_one_of_the_three(self):
-        for event in ("created", "updated", "observed"):
+    def test_the_event_must_be_one_of_the_four(self):
+        for event in ("created", "updated", "observed", "adopted"):
             self.snap(event)
             self.clock.advance(seconds=1)
         with self.assertRaises(StoreError) as cm:
             self.snap("edited")
-        self.assertIn("created, updated, observed", str(cm.exception))
-        self.assertEqual(len(self.store.snapshot_history(10051)), 3)  # the refused one left nothing behind
+        self.assertIn("created, updated, observed, adopted", str(cm.exception))
+        self.assertEqual(len(self.store.snapshot_history(10051)), 4)  # the refused one left nothing behind
+
+    def test_an_adopted_snapshot_is_a_baseline_and_an_observed_one_is_not(self):
+        from store import BASELINE_EVENTS
+        self.assertEqual(BASELINE_EVENTS, ("created", "updated", "adopted"))
+        adopted = self.snap("adopted")
+        self.clock.advance(seconds=1)
+        self.snap("observed", summary="a person's edit")
+        self.assertEqual(self.store.latest_snapshot(10051, events=BASELINE_EVENTS).uid, adopted.uid)
+        self.assertEqual(self.store.latest_snapshot(10051).event, "observed")
 
     def test_survives_a_restart(self):
         s = self.snap()
         back = Store(self.path).latest_snapshot(10051)
         self.assertEqual((back.uid, back.entry_date, back.event), (s.uid, s.entry_date, "created"))
         self.assertEqual(back.fields["customfield_10050"].value, "Phase 1")
+
+
+class AdoptionNotes(StoreCase):
+    def test_a_field_policy_is_recorded_and_read_back_per_issue(self):
+        self.store.set_field_policy(10051, "description", "formatting")
+        self.store.set_field_policy(10051, "customfield_10050", "diverged")
+        self.store.set_field_policy(10052, "description", "diverged")
+        self.assertEqual(self.store.field_policies(10051), {"description": "formatting", "customfield_10050": "diverged"})
+        self.assertEqual(self.store.field_policies("10052"), {"description": "diverged"})
+        self.assertEqual(self.store.field_policies(99999), {})
+
+    def test_a_policy_can_be_replaced_and_cleared(self):
+        self.store.set_field_policy(10051, "description", "formatting")
+        self.store.set_field_policy(10051, "description", "diverged")
+        self.assertEqual(self.store.field_policies(10051), {"description": "diverged"})
+        self.store.clear_field_policy(10051, "description")
+        self.assertEqual(self.store.field_policies(10051), {})
+
+    def test_only_the_two_policies_exist(self):
+        with self.assertRaises(StoreError) as cm:
+            self.store.set_field_policy(10051, "description", "ignore")
+        self.assertIn("formatting, diverged", str(cm.exception))
+
+    def test_declined_matches_are_remembered_per_epic_and_issue(self):
+        self.assertTrue(self.store.decline_match("epic:3", 10053, "TRASH-23"))
+        self.assertFalse(self.store.decline_match("epic:3", 10053, "TRASH-23"))  # already on record
+        self.store.decline_match("epic:3", 10099, "TRASH-30")
+        self.store.decline_match("epic:4", 10053, "TRASH-23")
+        self.assertEqual(self.store.declined_issue_ids("epic:3"), {"10053", "10099"})
+        self.assertEqual(self.store.declined_issue_ids("epic:4"), {"10053"})
+        self.assertEqual(self.store.declined_issue_ids("epic:9"), set())
+
+    def test_there_is_no_way_to_undo_a_decline_through_the_store(self):
+        self.assertFalse(any("undecline" in n or "remove_decline" in n or "forget" in n for n in dir(self.store.__class__)
+                             + [m for m in dir(__import__("store").Ops)]))
+
+    def test_both_survive_a_restart(self):
+        self.store.set_field_policy(10051, "description", "formatting")
+        self.store.decline_match("epic:3", 10053, "TRASH-23")
+        again = Store(self.path)
+        self.assertEqual(again.field_policies(10051), {"description": "formatting"})
+        self.assertEqual(again.declined_issue_ids("epic:3"), {"10053"})
 
 
 class Transactions(StoreCase):
