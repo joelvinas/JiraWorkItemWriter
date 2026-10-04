@@ -68,7 +68,6 @@ epics:
       restructuring.
     phase: "Phase 1"
     document_section_reference: "§1 Data Source, §4 Data Scrub Layer intro, §4.2 Scrub manifest schema, §14 Kickoff Prompt step 1"
-    relative_complexity_note: ""
 
   - key: "@@Epic-03@@"
     summary: "Nightly Scrub Engine and Curated Dataset Production"

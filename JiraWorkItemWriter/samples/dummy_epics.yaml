@@ -1,0 +1,97 @@
+epics:
+  # ---------------------------------------------------------------- PHASE 1
+  - key: "@@Epic-01@@"
+    summary: "Platform Foundation: Local Stack, Hellbender Environment and Postgres Bookkeeping"
+    description: |
+      The shared environment every other epic runs on. The application is split: Streamlit, the
+      orchestration service and Postgres run locally in Docker on localhost, while Spark-heavy work
+      (profiling, the scrub run, validation sweeps) runs on the Hellbender university HPC cluster as
+      Slurm batch jobs using cluster-provided Spark modules, with raw and curated data on the cluster's
+      research storage.
+
+      IN SCOPE: (1) Confirm and pin ONE matching PySpark/Spark/Hadoop version pair (the instructor modules
+      are pyspark 3.5.1, spark 4.2.0, hadoop 3.4.0, whose major versions disagree) and use the same pair
+      locally and on the cluster. (2) Local Docker setup for Streamlit, the orchestration service and
+      Postgres. (3) Hellbender job conventions: Slurm batch jobs only, never the login node, module-based
+      Spark, access via VPN/SSH key/OnDemand. (4) The file-based handoff between the two sides: cluster
+      jobs write outputs (profiles, manifest artifacts, run metrics) as files; a local load step registers
+      them in Postgres. Cluster jobs are NOT assumed able to write to the local Postgres or call external
+      APIs, so all Anthropic API calls run locally. This epic builds the generic handoff and load
+      mechanism only. (5) Postgres instance, schema-migration mechanism and connection configuration.
+      (6) A mechanism for copying the curated Parquet dataset from cluster storage to the local machine.
+      (7) A repeatable off-cluster backup copy of manifests, the query log and aggregated Parquet outputs,
+      because cluster storage has only short-lived snapshots and no real backup. (8) A config/schema-object
+      pattern so dataset field names never appear hardcoded in orchestration logic.
+
+      OUT OF SCOPE: the specific tables owned by the scrub (@@Epic-02@@, @@Epic-03@@), capability (@@Epic-04@@, @@Epic-05@@) and runtime (@@Epic-06@@, @@Epic-07@@) epics (each epic creates
+      its own tables on top of this migration mechanism); CI/CD, image registry and environment isolation (@@Epic-17@@ and @@Epic-18@@); always-on hosting, user identity and production concurrency (Phase 4, plan only); a
+      Hellbender-hosted runtime Spark session (optional, connectivity unconfirmed).
+
+      FORWARD-COMPATIBILITY: paths, connection strings and credentials must come from per-environment
+      configuration, never hardcoded, so Phase 3 environment isolation (@@Epic-18@@; separate Postgres and storage
+      paths per environment) is an extension rather than a rewrite. Spark sessions must be created through
+      a single factory so later per-request session isolation can replace the shared session without
+      touching callers.
+    phase: "Phase 1"
+    document_section_reference: "§3 High-Level Architecture, §3.1 Deployment topology (Hellbender constraints), §13 Tech Stack Notes, §14 Kickoff Prompt (deployment and Spark-version notes)"
+    relative_complexity_note: "Mostly environment and decision work, but several unconfirmed assumptions (Spark pair, cluster-to-local connectivity, container support on cluster) can ripple into every other epic."
+
+  - key: "@@Epic-20@@"
+    summary: "[phase 9 live] Epic 3 053804"
+    description: |
+      Refers back to TRASH-18 and TRASH-19.
+    phase: "Phase 1"
+    document_section_reference: "§13"
+    relative_complexity_note: "Test note."
+
+  - key: "@@Epic-190@@"
+    summary: "[phase 9 live] Epic 2 053804"
+    description: |
+      Builds on TRASH-18 and is read by TRASH-20.
+    phase: "Phase 1"
+    document_section_reference: "§2"
+    relative_complexity_note: "Test note."
+
+  - key: "@@Epic-108@@"
+    summary: "[phase 9 live] Epic 1 053804"
+    description: |
+      Needs TRASH-19 first, then TRASH-20. Uses max_reviewable_distinct_values.
+    phase: "Phase 1"
+    document_section_reference: "§1"
+    relative_complexity_note: "Testing note."
+# ---------------------------------------------------------------- PHASE 2
+  - key: "@@Epic-51@@"
+    summary: "[snapshot test] Epic 22:39:34"
+    description: |
+      The shared environment every other epic runs on. The application is split: Streamlit, the
+      orchestration service and Postgres run locally in Docker on localhost, while Spark-heavy work
+      (profiling, the scrub run, validation sweeps) runs on the Hellbender university HPC cluster as
+      Slurm batch jobs using cluster-provided Spark modules, with raw and curated data on the cluster's
+      research storage.
+
+      IN SCOPE: (1) Confirm and pin ONE matching PySpark/Spark/Hadoop version pair (the instructor modules
+      are pyspark 3.5.1, spark 4.2.0, hadoop 3.4.0, whose major versions disagree) and use the same pair
+      locally and on the cluster. (2) Local Docker setup for Streamlit, the orchestration service and
+      Postgres. (3) Hellbender job conventions: Slurm batch jobs only, never the login node, module-based
+      Spark, access via VPN/SSH key/OnDemand. (4) The file-based handoff between the two sides: cluster
+      jobs write outputs (profiles, manifest artifacts, run metrics) as files; a local load step registers
+      them in Postgres. Cluster jobs are NOT assumed able to write to the local Postgres or call external
+      APIs, so all Anthropic API calls run locally. This epic builds the generic handoff and load
+      mechanism only. (5) Postgres instance, schema-migration mechanism and connection configuration.
+      (6) A mechanism for copying the curated Parquet dataset from cluster storage to the local machine.
+      (7) A repeatable off-cluster backup copy of manifests, the query log and aggregated Parquet outputs,
+      because cluster storage has only short-lived snapshots and no real backup. (8) A config/schema-object
+      pattern so dataset field names never appear hardcoded in orchestration logic.
+
+      OUT OF SCOPE: the specific tables owned by the scrub (TRASH-1, PROJ-Epic-03), capability (PROJ-Epic-04, PROJ-Epic-05) and runtime (PROJ-Epic-06, PROJ-Epic-07) epics (each epic creates
+      its own tables on top of this migration mechanism); CI/CD, image registry and environment isolation (PROJ-Epic-17 and PROJ-Epic-18); always-on hosting, user identity and production concurrency (Phase 4, plan only); a
+      Hellbender-hosted runtime Spark session (optional, connectivity unconfirmed).
+
+      FORWARD-COMPATIBILITY: paths, connection strings and credentials must come from per-environment
+      configuration, never hardcoded, so Phase 3 environment isolation (PROJ-Epic-18; separate Postgres and storage
+      paths per environment) is an extension rather than a rewrite. Spark sessions must be created through
+      a single factory so later per-request session isolation can replace the shared session without
+      touching callers.
+    phase: "Phase 2"
+    document_section_reference: "§3 High-Level Architecture, §3.1 Deployment topology (Hellbender constraints), §13 Tech Stack Notes, §14 Kickoff Prompt (deployment and Spark-version notes)"
+    relative_complexity_note: "Mostly environment and decision work, but several unconfirmed assumptions (Spark pair, cluster-to-local connectivity, container support on cluster) can ripple into every other epic."

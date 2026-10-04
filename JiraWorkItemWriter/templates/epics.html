@@ -67,7 +67,8 @@
       <p>Choose the Epics file, pick an Epic, and review the request. Nothing is sent to Jira until you press Create and confirm.</p>
     </div>
 
-    <div id="detail" hidden>
+    <div id="detail" class="card" hidden>
+      <p class="hint" id="detailLabel">The Epic chosen in the list on the left. Anything above that is already in Jira is decided first; then create this one.</p>
       <h2 id="epicTitle" class="section"></h2>
       <p id="state" class="note" hidden></p>
       <p id="gate" class="note" hidden></p>
@@ -78,26 +79,33 @@
         <p id="duplicatesText"></p>
         <ul id="duplicatesList"></ul>
         <p class="hint">If one of these is the same Epic (for example after the database was deleted), do not create it again. Adopting an existing Epic is not built yet.</p>
-        <button id="createAnyway" type="button" class="ghost">Create another one anyway</button>
+        <button id="createAnyway" type="button" class="ghost">Create a new Epic anyway</button>
       </div>
 
       <div id="pickerBox" class="note" hidden>
         <p>Is this Epic already in Jira under a different summary? Choose it to use it as this Epic instead of creating a new one.</p>
         <select id="picker" aria-label="An Epic that already exists in Jira"></select>
-        <button id="usePicked" type="button" class="ghost">Use it as this Epic...</button>
+        <div class="dialog-actions">
+          <button id="usePicked" type="button" class="ghost">Use it as this Epic...</button>
+          <button id="createNew" type="button" class="ghost">Create a new Epic</button>
+        </div>
       </div>
 
-      <div class="request" id="requestBox">
+      <div class="dialog-actions">
+        <button id="create" type="button" class="primary" disabled>Create in Jira</button>
+      </div>
+
+      <details class="request" id="requestBox">
+        <summary>Show the request that will be sent</summary>
         <div class="request-head">
           <span class="verb">POST</span>
           <code>/rest/api/3/issue</code>
         </div>
-        <pre id="body" class="outcome-detail" tabindex="0" aria-label="Request body"></pre>
+        <pre id="body" class="code" tabindex="0" aria-label="Request body"></pre>
         <div class="request-foot">
           <button id="copy" type="button" class="ghost">Copy JSON</button>
-          <button id="create" type="button" class="primary send" disabled>Create in Jira</button>
         </div>
-      </div>
+      </details>
 
       <p id="pendingNote" class="note" hidden></p>
       <p id="fixupNote" class="note" hidden></p>

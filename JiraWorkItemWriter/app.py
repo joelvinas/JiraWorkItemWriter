@@ -41,6 +41,16 @@ STORY_ISSUE_TYPE = "Story"
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024  # story files are small
 app.json.sort_keys = False  # keep fields in the order field_map.json lists them
+app.config["TEMPLATES_AUTO_RELOAD"] = True  # a local tool: edits to pages show on reload, no restart
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0  # and the browser rechecks CSS and scripts each time
+
+
+@app.after_request
+def no_stale_pages(response):
+    if request.path.startswith("/static/") or response.mimetype == "text/html":
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 
 
 def field_map() -> dict:

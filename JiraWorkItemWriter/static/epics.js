@@ -437,11 +437,13 @@
   });
 
   // ---- creating -----------------------------------------------------------------------
-  $("create").addEventListener("click", () => {
+  function confirmCreate() {
     const e = epicByCanonical(state.selected);
     ask(`Create ${e.proposed}?`, `This adds one Epic to Jira project ${$("project").value}. The field check and the duplicate check are run again first. ` +
       "A failed create is never retried automatically.", () => create_(false), "Create");
-  });
+  }
+  $("create").addEventListener("click", confirmCreate);
+  $("createNew").addEventListener("click", confirmCreate);
   $("createAnyway").addEventListener("click", () => {
     const e = epicByCanonical(state.selected);
     ask(`Create ${e.proposed} even though one exists?`, "Jira already has an Epic with this summary. This will create a second one.", () => create_(true), "Create another");
