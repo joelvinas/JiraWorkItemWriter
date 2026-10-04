@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
-from jira_payload import StoryFileError, load_field_map, resolve_field_ids  # noqa: E402
+from adf import adf_to_text, find_nodes  # noqa: E402
+from jira_payload import load_field_map  # noqa: E402
 from test_app_fields import FieldsApp, SAVED  # noqa: E402
 from test_field_discovery import field_list  # noqa: E402
 
@@ -84,6 +85,65 @@ class Generate(FieldsApp):
         self.assertEqual(r.status_code, 400)
         self.assertIn("DEMO / Story is not in field_ids.json", r.get_json()["error"])
 
+    def test_the_request_is_a_v3_edit_with_adf_fields(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        data = self.generate().get_json()
+        self.assertEqual(data["endpoint"], "/rest/api/3/issue/TRASH-12")
+        fields = data["payload"]["fields"]
+        self.assertEqual(fields["summary"], "Add Range Check")  # one line: a plain string
+        self.assertEqual(fields["description"]["type"], "doc")  # rich text: ADF
+        (block,) = fields["customfield_10046"]["content"]
+        self.assertEqual(block["attrs"], {"language": "gherkin"})  # the format config.json declares for the field
+        self.assertEqual(len(find_nodes(fields["customfield_10049"], "table")), 1)  # markdown-rendered: a real table
+        self.assertIn("rejects 200", adf_to_text(fields["customfield_10049"]))
+
+    def test_the_readable_summary_describes_each_field(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        report = {f["yaml_key"]: f for f in self.generate().get_json()["fields"]}
+        self.assertEqual(report["acceptance_criteria"]["name"], "Acceptance Criteria")
+        self.assertEqual(report["acceptance_criteria"]["format"], "gherkin")
+        self.assertEqual(report["acceptance_criteria"]["preview"], "Feature: Range")
+        self.assertEqual(report["summary"]["format"], "plain")
+
+    def test_the_formats_follow_config_json_when_it_changes(self):
+        """Change a field's format in config.json and the very next request follows it, with no code change."""
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        cfg["fields"]["Acceptance Criteria"]["format"] = "text"
+        (self.dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        data = self.generate().get_json()
+        self.assertEqual(data["payload"]["fields"]["customfield_10046"]["content"][0]["type"], "paragraph")
+
+    def test_an_epic_only_field_in_a_story_file_is_reported_as_ignored(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        data = self.generate(text=STORY + "  phase: \"Phase 1\"\n").get_json()
+        self.assertTrue(any("phase" in w and "ignored" in w for w in data["warnings"]))
+
+    def test_the_mise_identity_keys_are_accepted_and_not_sent(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        text = STORY.replace("jira_fields:\n", "jira_fields:\n  key: \"@@Story-03-01@@\"\n  parent: \"TRASH-14\"\n")
+        data = self.generate(text=text).get_json()
+        self.assertTrue(data["ok"], data)
+        self.assertFalse(any("ignored" in w for w in data["warnings"]))
+
+    def test_yaml_errors_and_empty_files_are_readable(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        bad = self.generate(text="a: [x\n")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("line", bad.get_json()["error"])
+        empty = self.client.post("/api/generate", json={"yaml_text": "", "issue_key": "TRASH-12"})
+        self.assertEqual(empty.status_code, 400)
+        self.assertIn("Choose a YAML file", empty.get_json()["error"])
+
+    def test_a_config_problem_is_a_message_not_a_crash(self):
+        self.cache.write_text(json.dumps(SAVED), encoding="utf-8")
+        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        del cfg["fields"]["Acceptance Criteria"]["yaml_key"]
+        (self.dir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        r = self.generate()
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("has no yaml_key", r.get_json()["error"])
+
     def test_an_invalid_key_still_gets_the_original_message(self):
         r = self.generate(key="nope")
         self.assertEqual(r.status_code, 400)
@@ -127,35 +187,21 @@ class FieldMapFile(FieldsApp):
 
 
 class ShippedFieldMap(unittest.TestCase):
-    """field_map.json must not carry Jira ids for custom fields: the field check supplies them."""
+    """field_map.json describes only the built-in fields: custom fields come from config.json and the field check."""
 
     def test_no_custom_field_ids_are_stored(self):
-        self.assertNotIn("customfield_", (ROOT / "field_map.json").read_text(encoding="utf-8").replace(
-            "Custom fields carry NO", ""))
+        text = (ROOT / "field_map.json").read_text(encoding="utf-8")
+        self.assertNotIn("customfield_", text)
 
-    def test_only_built_in_fields_name_their_jira_field(self):
+    def test_only_summary_and_description_are_listed_and_both_name_their_jira_field(self):
         fields = load_field_map(ROOT / "field_map.json")["fields"]
-        self.assertEqual({k for k, v in fields.items() if "jira_field" in v}, {"summary", "description"})
+        self.assertEqual(list(fields), ["summary", "description"])
+        self.assertTrue(all("jira_field" in v for v in fields.values()))
 
-    def test_resolve_field_ids_fills_custom_fields_and_leaves_built_ins(self):
-        ids = {"acceptance_criteria": "customfield_1", "implementation_prompt": "customfield_2",
-               "technical_architectural_guardrails": "customfield_3", "unit_integration_test_specifications": "customfield_4"}
-        resolved = resolve_field_ids(load_field_map(ROOT / "field_map.json"), ids)
-        self.assertEqual(resolved["fields"]["summary"]["jira_field"], "summary")
-        self.assertEqual(resolved["fields"]["acceptance_criteria"]["jira_field"], "customfield_1")
-
-    def test_resolving_does_not_change_the_original(self):
-        original = load_field_map(ROOT / "field_map.json")
-        resolve_field_ids(original, {"acceptance_criteria": "customfield_1", "implementation_prompt": "x",
-                                     "technical_architectural_guardrails": "y", "unit_integration_test_specifications": "z"})
-        self.assertNotIn("jira_field", original["fields"]["acceptance_criteria"])
-
-    def test_unknown_ids_are_named(self):
-        with self.assertRaises(StoryFileError) as cm:
-            resolve_field_ids(load_field_map(ROOT / "field_map.json"), {"acceptance_criteria": "customfield_1"})
-        message = str(cm.exception)
-        self.assertIn("implementation_prompt", message)
-        self.assertNotIn("acceptance_criteria", message)
+    def test_no_wiki_formats_remain(self):
+        text = (ROOT / "field_map.json").read_text(encoding="utf-8")
+        for wiki in ('"noformat"', '"monospace"'):
+            self.assertNotIn(wiki, text)
 
 
 if __name__ == "__main__":

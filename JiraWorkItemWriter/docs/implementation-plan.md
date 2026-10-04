@@ -217,7 +217,19 @@ New `store.py` (SQLite, git-ignored file).
 **Tests:** round trip, uniqueness, pending queries both directions, survives restart.
 **Done when:** the Phase 8 flow can run against it.
 
-## Phase 8: Field mapping per issue type
+## Phase 8: Field mapping per issue type (done)
+
+Built: `fieldmap.py` (`FieldSpec`, `fields_for`, `builtin_specs`), a rewritten `jira_payload.py` (ADF only; `fields_from` makes the `fields` for any issue type, `build_payload` makes the edit call), `field_map.json` reduced to the built-ins, the Upload flow moved to **v3**, and tests: `tests/test_fieldmap.py` (25), `tests/test_payload.py` (45, rewritten), 8 more in `tests/test_app_generate.py`, 2 in `tests/test_app_gateway.py`.
+
+- **`fields_for(config, cache, project, issue_type, field_map)`** returns the fields a project and issue type can be filled from: summary and description first, then the custom fields `config.json` lists for that issue type, in order. Each has its YAML key, Jira field id (from the field check's `field_ids.json`), human name and format. One-line custom fields (textfield) are plain strings; multi-line ones (textarea) take the format `config.json` declares (default `text`). Nothing in the code knows a `customfield` id, and changing a format in `config.json` changes the next request with no code change (tested). Problems say what to fix: a project or issue type missing from the cache or config, a field with no `yaml_key`, a field with no id in the cache, a field type the app cannot fill, two fields sharing a YAML key.
+- **`field_map.json`** now lists only `summary` (plain) and `description` (text), plus the dependencies mapping. The wiki formats, the `format_text` function, `resolve_field_ids`, the monospace checkbox and the `description_plain` option are removed.
+- **Payloads** are Jira v3: one-line fields are strings (line breaks become spaces; a summary over 255 characters is refused with its length); everything else is ADF in its declared format. The readable summary shown beside the JSON now lists, per field, its Jira name and id, its format, its length and what it starts with (a table previews as its header row). The Mise agent's `key` and `parent` are accepted in a story file and not sent as fields. A proposed key still in the text (`@@Story-03-02@@`) is warned about, as is a leftover `X-TBD-n` placeholder.
+- **The Upload flow sends to `/rest/api/3/issue/{key}`**; `Credentials.api_base` now defaults to v3.
+- **Old tests retired, deliberately.** `tests/test_app.py` is deleted and `tests/test_payload.py` is rewritten: both depended on `samples/RTFD-12_YAML.md` and `RTFD-12.xml` (never in the repo) and checked wiki markup that no longer exists. What `test_app.py` covered is now covered elsewhere (page leaks, send path, error pass-through, odd payloads, content type, generate errors). The plan's earlier idea of keeping them alive with a fixture no longer applies.
+
+**Live (TRASH), through the app's own Upload flow** (`/api/generate` then `/api/send`): a story file with all six fields and a dependency produced no warnings; Jira answered 204; reading it back, **every field was stored exactly as sent**, the gherkin field is a `gherkin` code block, the implementation prompt is a `markdown` code block with its embedded table left as raw text and its text identical to the YAML, the test specifications are one real table, snake_case names and asterisks survived literally, and the link landed on the right issue.
+
+*Original design notes follow.*
 
 - `field_map.json` no longer holds custom-field ids (done in Phase 3); what remains is replacing its wiki `format` values with the `format` each field declares in `config.json`, and keying everything by issue type. IDs already come from the field check via `yaml_key` and issue type. Add a `fields_for(issue_type)` helper.
 - Epic fields: `summary`, `description`, `phase`, `document_section_reference`, `relative_complexity_note` (all pushed). Story fields: the four custom fields plus `summary`, `description`.

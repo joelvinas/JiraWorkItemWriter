@@ -10,9 +10,10 @@ import requests
 from flask import Flask, jsonify, render_template, request
 
 import selfcheck
-from field_discovery import discover, ids_for, load_cache, write_cache
+from field_discovery import discover, load_cache, write_cache
 from field_setup import apply as setup_apply
 from field_setup import plan as setup_plan
+from fieldmap import FieldMapError, fields_for
 from jira_client import JiraClient, JiraError
 from jira_payload import (
     ISSUE_KEY_RE,
@@ -20,7 +21,6 @@ from jira_payload import (
     build_payload,
     load_field_map,
     parse_story,
-    resolve_field_ids,
 )
 from settings import Settings, SettingsError
 
@@ -59,50 +59,57 @@ def run_field_check() -> tuple[dict, bool]:
     return result, write_cache(result, settings.field_ids_path)
 
 
-def story_field_ids(issue_key: str) -> dict[str, str]:
-    """{yaml_key: customfield_id} for Story fields in the key's project.
-
-    Uses field_ids.json when it exists. When it does not, the ids are rebuilt by running the
-    field check against Jira; if that fails the reason is given and nothing is guessed.
-    """
-    project = issue_key.rsplit("-", 1)[0]
+def field_cache() -> dict:
+    """The field check's field_ids.json. When it does not exist it is rebuilt by running the field
+    check against Jira; if that fails the reason is given and nothing is guessed."""
+    cache = load_cache(settings.field_ids_path)
+    if cache is not None:
+        return cache
+    try:
+        result, _ = run_field_check()
+    except SettingsError as exc:
+        raise StoryFileError(str(exc))
+    except JiraError as exc:
+        raise StoryFileError(f"field_ids.json does not exist and Jira could not be asked to rebuild it: {exc}")
+    except requests.RequestException as exc:
+        raise StoryFileError(f"field_ids.json does not exist and Jira could not be reached to rebuild it ({exc.__class__.__name__}).")
     cache = load_cache(settings.field_ids_path)
     if cache is None:
-        try:
-            result, _ = run_field_check()
-        except SettingsError as exc:
-            raise StoryFileError(str(exc))
-        except JiraError as exc:
-            raise StoryFileError(f"field_ids.json does not exist and Jira could not be asked to rebuild it: {exc}")
-        except requests.RequestException as exc:
-            raise StoryFileError(f"field_ids.json does not exist and Jira could not be reached to rebuild it ({exc.__class__.__name__}).")
-        cache = load_cache(settings.field_ids_path)
-        if cache is None:
-            first = result["problems"][0] if result["problems"] else "unknown problem"
-            raise StoryFileError(
-                f"field_ids.json does not exist and the field check failed, so the Jira field ids are unknown: {first}. "
-                "Open the Field check page."
-            )
+        first = result["problems"][0] if result["problems"] else "unknown problem"
+        raise StoryFileError(
+            f"field_ids.json does not exist and the field check failed, so the Jira field ids are unknown: {first}. "
+            "Open the Field check page."
+        )
+    return cache
+
+
+def specs_for(issue_key: str, issue_type: str) -> list:
+    """Which YAML key fills which Jira field, and in what format, for this issue's project and issue type."""
+    project = issue_key.rsplit("-", 1)[0]
     try:
-        return ids_for(cache, project, STORY_ISSUE_TYPE)
-    except KeyError:
-        raise StoryFileError(f"{project} / {STORY_ISSUE_TYPE} is not in field_ids.json. Check that config.json lists project {project}.")
+        config = settings.config()
+    except SettingsError as exc:
+        raise StoryFileError(str(exc))
+    cache = field_cache()
+    try:
+        return fields_for(config, cache, project, issue_type, field_map())
+    except FieldMapError as exc:
+        raise StoryFileError(str(exc))
 
 
 @app.get("/")
 def index():
     status = settings.status()
     try:
-        description_format = field_map()["fields"]["description"]["format"]
+        field_map()
         map_error = ""
     except StoryFileError as exc:
-        description_format, map_error = "monospace", str(exc)
+        map_error = str(exc)
     return render_template(
         "index.html",
         site=settings.site(),
         writer_error=status["writer_error"],
         map_error=map_error,
-        description_format=description_format,
     )
 
 
@@ -293,32 +300,28 @@ def generate():
     if not isinstance(text, str) or not text.strip():
         return jsonify(ok=False, error="Choose a YAML file first."), 400
 
-    overrides = {}
-    if body.get("description_plain"):
-        overrides["description"] = "plain"
-
+    issue_key = str(body.get("issue_key", "")).strip().upper()
+    if not ISSUE_KEY_RE.match(issue_key):
+        return jsonify(ok=False, error="Enter an issue key such as RTFD-12."), 400
     try:
         fmap = field_map()
-        key = str(body.get("issue_key", "")).strip().upper()
-        if ISSUE_KEY_RE.match(key):  # a bad key is reported by build_payload below
-            fmap = resolve_field_ids(fmap, story_field_ids(key))
+        specs = specs_for(issue_key, STORY_ISSUE_TYPE)
         story = parse_story(text)
         result = build_payload(
             story,
+            specs,
             fmap,
-            issue_key=str(body.get("issue_key", "")),
+            issue_key=issue_key,
             placeholder=str(body.get("placeholder", "")),
             include_links=bool(body.get("include_links", True)),
-            format_overrides=overrides,
         )
     except StoryFileError as exc:
         return jsonify(ok=False, error=str(exc)), 400
 
-    issue_key = str(body.get("issue_key", "")).strip().upper()
     return jsonify(
         ok=True,
         issue_key=issue_key,
-        endpoint=f"/rest/api/2/issue/{issue_key}",
+        endpoint=f"/rest/api/3/issue/{issue_key}",
         payload=result["payload"],
         fields=result["fields"],
         warnings=result["warnings"],
@@ -342,7 +345,7 @@ def send():
     except SettingsError as exc:
         return jsonify(ok=False, error=str(exc)), 400
 
-    url = f"{creds.api_base(settings.gateway, 2)}/issue/{issue_key}"
+    url = f"{creds.api_base(settings.gateway, 3)}/issue/{issue_key}"
     try:
         resp = requests.put(
             url,

@@ -39,11 +39,6 @@
       <span>Add dependencies as issue links<small>Untick if the issue already has them.</small></span>
     </label>
 
-    <label class="check">
-      <input type="checkbox" id="mono" {{ 'checked' if description_format == 'monospace' else '' }}>
-      <span>Wrap the description in &#123;&#123; &#125;&#125;<small>RTFD-12 shows its description in monospace.</small></span>
-    </label>
-
     <button id="generate" class="primary" type="button" disabled>Generate JSON</button>
     <p id="error" class="error" role="alert" hidden></p>
 
@@ -86,7 +81,7 @@
       <div class="map-wrap">
       <table class="map">
         <thead>
-          <tr><th scope="col">YAML key</th><th scope="col">Jira field</th><th scope="col">Stored as</th><th scope="col" class="num">Characters</th></tr>
+          <tr><th scope="col">YAML key</th><th scope="col">Jira field</th><th scope="col">Stored as</th><th scope="col" class="num">Characters</th><th scope="col">Starts with</th></tr>
         </thead>
         <tbody id="mapBody"></tbody>
       </table>

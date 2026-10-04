@@ -1,5 +1,5 @@
 {
-  "_comment": "Maps keys under jira_fields in the YAML to Jira fields. 'format' controls the wiki markup wrapper: plain, noformat ({noformat}...{noformat}) or monospace ({{...}}). Custom fields carry NO Jira ids here: the ids come from the field check (field_ids.json), which finds each field by name from config.json. Only built-in Jira fields (summary, description, issuelinks) name their field here.",
+  "_comment": "The built-in Jira fields that YAML keys fill, and how. 'format' is plain (a one-line string) or an ADF format: text, gherkin, markdown, markdown-rendered (see adf.py). Custom fields are NOT listed here: config.json declares them (yaml_key, type, format) and the field check (field_ids.json) supplies their Jira ids, per project and issue type.",
   "fields": {
     "summary": {
       "jira_field": "summary",
@@ -7,19 +7,7 @@
     },
     "description": {
       "jira_field": "description",
-      "format": "monospace"
-    },
-    "acceptance_criteria": {
-      "format": "noformat"
-    },
-    "implementation_prompt": {
-      "format": "noformat"
-    },
-    "technical_architectural_guardrails": {
-      "format": "noformat"
-    },
-    "unit_integration_test_specifications": {
-      "format": "noformat"
+      "format": "text"
     }
   },
   "dependencies": {

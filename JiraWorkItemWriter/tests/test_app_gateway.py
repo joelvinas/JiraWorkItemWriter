@@ -81,7 +81,7 @@ class SendThroughGateway(unittest.TestCase):
         data = self.send().get_json()
         self.assertTrue(data["ok"])
         (method, path, auth, body), = FakeGateway.seen
-        self.assertEqual((method, path), ("PUT", f"/ex/jira/{CLOUD}/rest/api/2/issue/TRASH-12"))
+        self.assertEqual((method, path), ("PUT", f"/ex/jira/{CLOUD}/rest/api/3/issue/TRASH-12"))
         self.assertEqual(auth, "Basic " + base64.b64encode(f"{EMAIL}:{TOKEN}".encode()).decode())
         self.assertEqual(body, {"fields": {"summary": "x"}})
 
@@ -118,7 +118,7 @@ class SendThroughGateway(unittest.TestCase):
         page = self.client.get("/").get_data(as_text=True)
         for secret in (TOKEN, EMAIL, CLOUD):
             self.assertNotIn(secret, page)
-        self.assertIn("&#123;&#123;", page)  # the literal braces survived Jinja
+        self.assertNotIn('id="mono"', page)  # the wiki monospace option is gone: descriptions are ADF now
 
     def test_page_tells_the_operator_which_file_is_missing(self):
         (self.dir / ".env.writer").unlink()
@@ -130,6 +130,17 @@ class SendThroughGateway(unittest.TestCase):
         self.assertEqual(app_module.settings.port(), 5077)
         (self.dir / ".env.writer").unlink()
         self.assertEqual(app_module.settings.port(), 5000)
+
+    def test_send_needs_json_content_type(self):
+        r = self.client.post("/api/send", data="issue_key=TRASH-12", content_type="application/x-www-form-urlencoded")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(FakeGateway.seen, [])
+
+    def test_an_adf_payload_is_sent_as_it_is(self):
+        from adf import field_to_adf
+        payload = {"fields": {"summary": "x", "description": field_to_adf("Hello\n\nWorld", "text")}}
+        self.assertTrue(self.send(payload).get_json()["ok"])
+        self.assertEqual(FakeGateway.seen[-1][3], payload)
 
     def test_send_still_refuses_odd_payloads(self):
         for bad in ({"transition": {"id": "31"}}, {}, [], "x"):

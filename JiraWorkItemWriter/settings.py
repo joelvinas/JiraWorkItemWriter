@@ -47,7 +47,7 @@ class Credentials:
     def auth(self) -> tuple[str, str]:
         return (self.email, self.token)
 
-    def api_base(self, gateway: str = GATEWAY, version: int = 2) -> str:
+    def api_base(self, gateway: str = GATEWAY, version: int = 3) -> str:
         return f"{gateway.rstrip('/')}/{self.cloud_id}/rest/api/{version}"
 
 

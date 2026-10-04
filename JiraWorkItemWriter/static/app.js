@@ -88,7 +88,6 @@
         issue_key: $("issueKey").value,
         placeholder: $("placeholder").value,
         include_links: $("links").checked,
-        description_plain: !$("mono").checked,
       });
       if (!data.ok) {
         showError(data.error || "Something went wrong.");
@@ -128,7 +127,7 @@
     body.replaceChildren();
     data.fields.forEach((f) => {
       const tr = document.createElement("tr");
-      [f.yaml_key, f.jira_field, f.format, f.chars == null ? "" : f.chars.toLocaleString()].forEach((text, i) => {
+      [f.yaml_key, `${f.name} (${f.jira_field})`, f.format, f.chars == null ? "" : f.chars.toLocaleString(), f.preview || ""].forEach((text, i) => {
         const td = document.createElement("td");
         td.textContent = text;
         if (i === 3) td.className = "num";

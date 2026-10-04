@@ -41,8 +41,8 @@ class Credentials(TempDirCase):
     def test_reads_a_complete_file(self):
         creds = read_credentials(self.write(".env.writer", env_text("bot@serviceaccount.atlassian.com", WRITER_TOKEN)), "writer")
         self.assertEqual(creds.auth, ("bot@serviceaccount.atlassian.com", WRITER_TOKEN))
-        self.assertEqual(creds.api_base(), f"{GATEWAY}/11111111-2222-3333-4444-555555555555/rest/api/2")
-        self.assertEqual(creds.api_base(version=3).rsplit("/", 1)[-1], "3")
+        self.assertEqual(creds.api_base(), f"{GATEWAY}/11111111-2222-3333-4444-555555555555/rest/api/3")  # v3 is the default
+        self.assertEqual(creds.api_base(version=2).rsplit("/", 1)[-1], "2")
 
     def test_values_are_stripped(self):
         creds = read_credentials(self.write(".env.writer", "JIRA_EMAIL= a@b.c \nJIRA_API_TOKEN= tok \nJIRA_CLOUD_ID= cid \n"), "writer")

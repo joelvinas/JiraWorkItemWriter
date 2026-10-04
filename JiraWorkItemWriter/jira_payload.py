@@ -1,14 +1,15 @@
-"""Turn a story YAML file into the JSON body for Jira's edit-issue call.
+"""Turn a story or Epic YAML mapping into the fields of a Jira v3 request.
 
-PUT /rest/api/2/issue/{key}
+Jira REST API v3 takes plain strings for one-line fields (summary, short text fields) and Atlassian
+Document Format (ADF) for rich text (the description and the multi-line custom fields). Which Jira
+field a YAML key fills, and in which format, comes from fieldmap.py; the conversion to ADF is adf.py.
 
-API v2 is used on purpose: it accepts wiki markup strings for the description
-and for textarea custom fields, which is how the existing issues are stored.
+build_payload makes the body of the edit call for an existing issue (PUT /rest/api/3/issue/{key}).
+fields_from is the part that makes the `fields` for any issue type, and is what a create call uses too.
 """
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from pathlib import Path
@@ -16,12 +17,19 @@ from typing import Any, Iterator
 
 import yaml
 
+import keys
+from adf import adf_to_text, field_to_adf
+from fieldmap import FieldSpec
+
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 PLACEHOLDER_RE = re.compile(r"\b[A-Z][A-Z0-9]*-TBD-\d+\b")
 STORY_PLACEHOLDER_RE = re.compile(r"atomic story\s+([A-Z][A-Z0-9]*-TBD-\d+)")
 FENCE_RE = re.compile(r"^\s*```[a-zA-Z]*\s*\n(.*?)\n\s*```\s*$", re.DOTALL)
 
-FORMATS = ("plain", "noformat", "monospace")
+SUMMARY_LIMIT = 255  # Jira refuses a longer summary
+PREVIEW_CHARS = 100
+# Identity keys the Mise agent writes into every story. They say which issue this is; they are not pushed as fields.
+IDENTITY_KEYS = ("key", "parent")
 
 
 class StoryFileError(ValueError):
@@ -33,32 +41,9 @@ def load_field_map(path: str | Path) -> dict:
         return json.load(fh)
 
 
-def resolve_field_ids(field_map: dict, ids: dict[str, str]) -> dict:
-    """Return a copy of the field map with every custom field's Jira id filled in.
-
-    `ids` is {yaml_key: customfield_id} from the field check. Built-in fields name
-    their Jira field in field_map.json already and are left alone.
-    """
-    resolved = copy.deepcopy(field_map)
-    unknown = []
-    for yaml_key, cfg in resolved["fields"].items():
-        if "jira_field" in cfg:
-            continue
-        if yaml_key in ids:
-            cfg["jira_field"] = ids[yaml_key]
-        else:
-            unknown.append(yaml_key)
-    if unknown:
-        raise StoryFileError(
-            "The field check has no Jira field for: " + ", ".join(unknown)
-            + ". Check that config.json declares them (with a yaml_key) and that the Field check page passes."
-        )
-    return resolved
-
-
 def load_yaml(text: str) -> Any:
     """Parse YAML text. Tolerates a BOM and a ```yaml fence (the story files are .md)."""
-    text = text.lstrip("\ufeff")
+    text = text.lstrip("﻿")
     fenced = FENCE_RE.match(text)
     if fenced:
         text = fenced.group(1)
@@ -115,27 +100,48 @@ def _replace(obj: Any, old: str, new: str) -> Any:
     return obj
 
 
-def format_text(text: str, fmt: str, label: str, warnings: list[str]) -> str:
-    """Normalise line endings and wrap the text in the requested wiki markup."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n").rstrip()
-    if fmt == "plain":
-        return text
-    if fmt == "noformat":
-        if "{noformat}" in text:
-            warnings.append(
-                f"{label} contains the text {{noformat}}, which will end the preformatted block early in Jira."
-            )
-        return f"{{noformat}}\n{text}\n{{noformat}}"
-    if fmt == "monospace":
-        if "\n" in text or "}}" in text:
-            warnings.append(
-                f"{label} spans several lines or contains '}}}}', so it was sent as plain text instead of {{{{...}}}}."
-            )
-            return text
-        return "{{" + text + "}}"
-    raise StoryFileError(f"Unknown format '{fmt}' for {label}.")
+# --------------------------------------------------------------------------- fields
+def _one_line(text: str) -> str:
+    """A one-line field: line breaks become single spaces, and the ends are trimmed."""
+    return re.sub(r"\s*\n\s*", " ", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
 
 
+def _preview(text: str) -> str:
+    """The first non-blank line, shortened, for the readable summary of a field."""
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    return first if len(first) <= PREVIEW_CHARS else first[: PREVIEW_CHARS - 1].rstrip() + "…"
+
+
+def fields_from(data: dict, specs: list[FieldSpec]) -> tuple[dict[str, Any], list[dict], list[str]]:
+    """Make the `fields` of a Jira request from a YAML mapping.
+
+    Returns (fields, report, warnings). A key that is missing or empty in the YAML is left out of the
+    request, so Jira's current value is untouched. One-line fields become strings; rich fields become ADF
+    in the format their spec says. `report` describes each field that was filled, for the preview.
+    """
+    fields: dict[str, Any] = {}
+    report: list[dict] = []
+    warnings: list[str] = []
+    for spec in specs:
+        value = data.get(spec.yaml_key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            warnings.append(f"{spec.yaml_key} is missing or empty in the file, so Jira's value is left unchanged.")
+            continue
+        if not isinstance(value, str):
+            raise StoryFileError(f"{spec.yaml_key} must be text (use a | block for multi-line values).")
+        if spec.rich:
+            fields[spec.jira_field] = field_to_adf(value, spec.format)
+            shown = adf_to_text(fields[spec.jira_field])
+        else:
+            fields[spec.jira_field] = shown = _one_line(value)
+            if spec.jira_field == "summary" and len(shown) > SUMMARY_LIMIT:
+                raise StoryFileError(f"summary is {len(shown)} characters; Jira limits it to {SUMMARY_LIMIT}.")
+        report.append({"yaml_key": spec.yaml_key, "jira_field": spec.jira_field, "name": spec.name,
+                       "format": spec.format, "chars": len(value.strip()), "preview": _preview(shown)})
+    return fields, report, warnings
+
+
+# --------------------------------------------------------------------------- the edit call
 def _link_entry(dep: dict, issue_key: str, warnings: list[str]) -> dict | None:
     link_type = str(dep.get("link_type") or "").strip()
     inward = str(dep.get("inward_issue") or "").strip()
@@ -160,51 +166,29 @@ def _link_entry(dep: dict, issue_key: str, warnings: list[str]) -> dict | None:
 
 def build_payload(
     story: dict,
+    specs: list[FieldSpec],
     field_map: dict,
     issue_key: str,
     placeholder: str | None = None,
     include_links: bool = True,
-    format_overrides: dict[str, str] | None = None,
 ) -> dict:
-    """Return {payload, fields, warnings, placeholder} for the given story."""
+    """Return {payload, fields, warnings, placeholder} for editing an existing issue from a story mapping.
+
+    `specs` says which YAML keys fill which Jira fields (fieldmap.fields_for); `field_map` supplies the
+    dependencies mapping.
+    """
     issue_key = (issue_key or "").strip().upper()
     if not ISSUE_KEY_RE.match(issue_key):
         raise StoryFileError("Enter an issue key such as RTFD-12.")
 
-    warnings: list[str] = []
     placeholder = (placeholder or "").strip() or detect_placeholder(story)
     if placeholder:
         story = _replace(story, placeholder, issue_key)
 
-    overrides = format_overrides or {}
-    mapped = field_map["fields"]
     dep_cfg = field_map.get("dependencies", {})
     dep_key = dep_cfg.get("yaml_key", "dependencies")
 
-    fields: dict[str, str] = {}
-    report: list[dict] = []
-    for yaml_key, cfg in mapped.items():
-        if "jira_field" not in cfg:
-            raise StoryFileError(f"{yaml_key} has no Jira field id yet (call resolve_field_ids with the field check's ids).")
-        fmt = overrides.get(yaml_key, cfg["format"])
-        if fmt not in FORMATS:
-            raise StoryFileError(f"Unknown format '{fmt}' for {yaml_key}.")
-        value = story.get(yaml_key)
-        if value is None or (isinstance(value, str) and not value.strip()):
-            warnings.append(f"{yaml_key} is missing or empty in the file, so Jira's value is left unchanged.")
-            continue
-        if not isinstance(value, str):
-            raise StoryFileError(f"{yaml_key} must be text (use a | block for multi-line values).")
-        fields[cfg["jira_field"]] = format_text(value, fmt, yaml_key, warnings)
-        report.append(
-            {
-                "yaml_key": yaml_key,
-                "jira_field": cfg["jira_field"],
-                "format": fmt,
-                "chars": len(fields[cfg["jira_field"]]),
-            }
-        )
-
+    fields, report, warnings = fields_from(story, specs)
     payload: dict[str, Any] = {}
     if fields:
         payload["fields"] = fields
@@ -215,24 +199,24 @@ def build_payload(
             raise StoryFileError("dependencies must be a list.")
         entries = [e for e in (_link_entry(d, issue_key, warnings) for d in deps if isinstance(d, dict)) if e]
         if entries:
-            payload.setdefault("update", {})[dep_cfg.get("jira_field", "issuelinks")] = entries
-            report.append(
-                {
-                    "yaml_key": dep_key,
-                    "jira_field": dep_cfg.get("jira_field", "issuelinks"),
-                    "format": f"{len(entries)} link" + ("s" if len(entries) != 1 else ""),
-                    "chars": None,
-                }
-            )
+            link_field = dep_cfg.get("jira_field", "issuelinks")
+            payload.setdefault("update", {})[link_field] = entries
+            report.append({"yaml_key": dep_key, "jira_field": link_field, "name": "Issue links",
+                           "format": f"{len(entries)} link" + ("s" if len(entries) != 1 else ""),
+                           "chars": None, "preview": ", ".join(f"{e['add']['type']['name']} {next(iter(v['key'] for k, v in e['add'].items() if k != 'type'))}" for e in entries)})
 
-    known = set(mapped) | {dep_key}
+    known = {s.yaml_key for s in specs} | {dep_key, *IDENTITY_KEYS}
     extra = sorted(k for k in story if k not in known)
     if extra:
-        warnings.append("Not in field_map.json, so ignored: " + ", ".join(map(str, extra)) + ".")
+        warnings.append("Not mapped for this issue type, so ignored: " + ", ".join(map(str, extra)) + ".")
 
     leftover = sorted({m for s in _iter_strings(payload) for m in PLACEHOLDER_RE.findall(s)})
     if leftover:
         warnings.append("Placeholders still present: " + ", ".join(leftover) + ". Replace them before sending.")
+    proposed = keys.unresolved(payload)
+    if proposed:
+        warnings.append("Proposed keys still present: " + ", ".join(proposed)
+                        + ". They have no Jira issue yet; replace them before sending.")
 
     if not payload:
         raise StoryFileError("Nothing to send: none of the mapped fields were found in the file.")

@@ -119,7 +119,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 - `field_ids.json` is therefore a **by-product**, not a source of truth. It is git-ignored (site-specific) and rewritten by every passing check. **The pass/fail answer always comes from Jira**: no screen shows a saved report as a status, and deleting or corrupting the file changes nothing. The Field check page runs the check automatically each time it opens; it is read-only for Jira.
 - Where an id is needed (for example to build a payload) and `field_ids.json` is missing, it is rebuilt by running the check; if the check fails the reason is shown and no id is guessed.
 - If the check finds a field missing, ambiguous, or of the wrong type, the UI says so and points to the Setup page and the instructions page; it never falls back to RTFD IDs.
-- `field_map.json` holds no custom-field ids; the list of fields to look for is `config.json`.
+- `field_map.json` holds no custom fields at all, only the built-ins (`summary` and `description`) and the dependencies mapping; the list of custom fields, their YAML keys and their formats is `config.json`, and their ids come from this check. `fieldmap.fields_for(config, cache, project, issue_type, field_map)` combines the three for one issue type.
 - The declared field list stays in `config.json` (see decision 10).
 
 **11. The app uses Jira REST API v3 and Atlassian Document Format (ADF), not v2 and wiki markup.** (Decided after the Phase 2 live checks.) In v3 the description and the multi-line custom fields must be ADF objects; single-line custom fields stay plain strings.
