@@ -131,8 +131,47 @@
     const made = data.epics.filter((e) => e.state !== "not_pushed").length;
     $("progress").textContent = `${made} of ${data.epics.length} Epics created or registered.`;
     renderWaiting(data.waiting);
-    await Promise.all([reconcileNow(), prepare()]);
+    await Promise.all([reconcileNow(), prepare(), exportNow(false)]);
   }
+
+  // ---- files for the Mise agent -------------------------------------------------------
+  const exported = { combined: null };
+  function download(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/yaml;charset=utf-8" }));
+    const a = el("a", { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  async function exportNow(save) {
+    let data;
+    try {
+      data = await api("/api/epics/export", save ? { write: true } : {});
+    } catch (err) {
+      return;
+    }
+    if (!data.ok) {
+      if (save) show($("exportOutcome"), data.error);
+      return;
+    }
+    exported.combined = data.combined;
+    $("exportBox").hidden = data.files.length === 0;
+    show($("exportPending"), data.not_created.length ? `Not in Jira yet, so not exported: ${data.not_created.join(", ")}.` : "");
+    const list = $("exportList");
+    list.replaceChildren();
+    data.files.forEach((f) => {
+      const btn = el("button", { type: "button", className: "ghost" }, "Download");
+      btn.addEventListener("click", () => download(f.name, f.text));
+      const left = f.unresolved.length ? `  Still mentions ${f.unresolved.join(", ")} (not in Jira yet).` : "";
+      list.append(el("li", { className: "note" }, el("strong", null, f.name), `  ${f.proposed}.${left}  `, btn));
+    });
+    $("exportCombined").hidden = !data.combined;
+    $("exportSave").hidden = !data.combined;
+    if (save) show($("exportOutcome"), data.written.length ? `Saved: ${data.written.join(", ")}.` : "Nothing to save yet.");
+  }
+  $("exportCombined").addEventListener("click", () => exported.combined && download(exported.combined.name, exported.combined.text));
+  $("exportSave").addEventListener("click", () => exportNow(true));
 
   $("epicSelect").addEventListener("change", () => {
     state.selected = $("epicSelect").value;

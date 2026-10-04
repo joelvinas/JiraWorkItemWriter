@@ -124,6 +124,18 @@
       </div>
     </div>
 
+    <section id="exportBox" class="card" hidden>
+      <h2 class="section">Files for the Mise agent</h2>
+      <p class="hint">One file per Epic that exists in Jira, with its real key and every mention of another created Epic swapped for that Epic's real key. Give the Mise agent the file for the Epic it is writing stories for. Nothing here touches Jira.</p>
+      <p id="exportPending" class="note" hidden></p>
+      <ul id="exportList" class="actions-list"></ul>
+      <div class="dialog-actions">
+        <button id="exportCombined" type="button" class="ghost">Download all in one file</button>
+        <button id="exportSave" type="button" class="ghost">Save to the output folder</button>
+      </div>
+      <p id="exportOutcome" class="note" hidden></p>
+    </section>
+
     <h2 class="section" id="waitingHead" hidden>Waiting for an update</h2>
     <p class="hint" id="waitingHint" hidden>These Epics are in Jira but their text still mentions an Epic by its proposed key. They are updated automatically when that Epic is created.</p>
     <ul id="waiting" class="actions-list"></ul>
