@@ -56,19 +56,24 @@ def resolve_field_ids(field_map: dict, ids: dict[str, str]) -> dict:
     return resolved
 
 
-def parse_story(text: str) -> dict:
-    """Parse the YAML and return the mapping under jira_fields."""
+def load_yaml(text: str) -> Any:
+    """Parse YAML text. Tolerates a BOM and a ```yaml fence (the story files are .md)."""
     text = text.lstrip("\ufeff")
     fenced = FENCE_RE.match(text)
-    if fenced:  # the file is .md, so tolerate a ```yaml fence around it
+    if fenced:
         text = fenced.group(1)
     try:
-        data = yaml.safe_load(text)
+        return yaml.safe_load(text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
         problem = getattr(exc, "problem", None) or "invalid YAML"
         raise StoryFileError(f"Could not read the YAML{where}: {problem}.") from exc
+
+
+def parse_story(text: str) -> dict:
+    """Parse the YAML and return the mapping under jira_fields."""
+    data = load_yaml(text)
     if not isinstance(data, dict):
         raise StoryFileError("The file must contain a YAML mapping with a jira_fields key.")
     story = data.get("jira_fields", data)

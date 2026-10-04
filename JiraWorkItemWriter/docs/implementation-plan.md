@@ -157,7 +157,19 @@ Built: the **Setup guide** page (`/help/setup`, `templates/help.html`) rendered 
 **Tests:** page renders, tables and code fences present, no credential values.
 **Done when:** the guide reads correctly on the web page.
 
-## Phase 6: Keys, parsing and replacement
+## Phase 6: Keys, parsing and replacement (done)
+
+Built: `keys.py` (what a proposed key is, and swapping real keys in), `intake.py` (reading Epic and Story files into records, with every check that needs no Jira), `load_yaml` split out of `jira_payload.parse_story` so all parsers share the BOM, code-fence and error-position handling, and tests: `tests/test_keys.py` (32), `tests/test_intake.py` (46).
+
+- **Formats live in one place** (`keys.FORMATS`): `@@Epic-NN@@` / `@@Story-EE-NN@@` and the legacy `PROJ-Epic-NN` / `PROJ-Story-EE-NN`. A test proves that changing that one tuple changes what every function recognises.
+- **A key means one thing however it is spelled:** `@@Epic-3@@`, `@@Epic-03@@` and `PROJ-Epic-03` are the same Epic, so a key map built from one file resolves references in another. Matching is on whole tokens: Epic 1 is never found in Epic 17, Story 3-1 never in 3-10, and a key inside a longer word or hyphenated name is left alone. Real Jira keys in the text are never touched.
+- **`render` / `render_value`** swap known keys for real ones (through nested values, without changing the input) and leave unknown keys exactly as written; `references` lists the keys a text mentions (this feeds Phase 7's pending references); `unresolved` lists the keys that still have no real key (this feeds the "never send an unresolved key" rule).
+- **Epic files, three shapes:** an `epics:` mapping, a list of Epics (the shape of `samples/proj-epic-01.yaml`) and a single bare Epic. The exported form is understood too: `key` holds the real Jira key, and `proposed_key` / `jira_id` are read, so an export can be re-read. Errors are collected and reported together (no key, a key that is not a proposed key, a real key with no `proposed_key`, duplicates in any spelling, missing summary, non-text fields). Missing `phase`, `document_section_reference`, `description` and `relative_complexity_note` are warnings that name the field; unknown keys are warned about and kept. In a file with several Epics it also warns when keys are not numbered 01..NN in order, and when an Epic's text cites an Epic that is not in the file (a typo guard). A single Epic is never warned about references it cannot resolve.
+- **Story files** need everything under `jira_fields:`. `key` must be a Story key; `parent` may be a real Jira key (what the Mise agent will now be given) or a proposed Epic key, and when it is a proposed key its number must match the story's Epic number. `dependencies` entries must name Stories of the same Epic by proposed keys (cross-Epic is refused, a real Jira key is refused). Summaries over 30 characters, missing expected fields and unknown keys are warnings. `check_story_set` checks a whole Epic's stories together: duplicate keys, mixed Epics or parents are errors; a link to a story outside the set is a warning (the link waits until it exists).
+- **The level check:** an Epic file given at Story level and a story file given at Epic level are each refused with a message telling you to switch levels; `detect_level` tells them apart (a flat story with a Story key counts as a story).
+- **`X-TBD-n` placeholder logic is not removed yet** (the old Story-edit flow still uses it); it goes when the Story flow in Phase 11 replaces that flow.
+
+**Live data:** your real `epics.yaml` parses: `epics:` shape, **20 Epics**, all in the legacy `PROJ-Epic-NN` format, numbered 01 to 20 in order, with **75 cross-references across the 20 Epics, all of which point at an Epic in the file**. It reports **9 Epics with no `relative_complexity_note`**: 02, 05, 07, 08, 09, 10, 14, 17 and 20 (not only Epic-02). They would be created with that field empty.
 
 New `keys.py` and changes to `jira_payload.py`.
 - One place for the patterns: `@@Epic-NN@@`, `@@Story-EE-NN@@`, plus the legacy `PROJ-Epic-NN` / `PROJ-Story-EE-NN` while old files exist.
