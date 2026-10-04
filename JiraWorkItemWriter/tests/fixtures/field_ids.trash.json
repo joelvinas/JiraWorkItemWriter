@@ -46,6 +46,7 @@
   "projects": {
     "TRASH": {
       "id": "10003",
+      "style": "classic",
       "issue_types": {
         "Epic": {
           "id": "10000",

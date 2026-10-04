@@ -305,16 +305,63 @@ For when the database is lost (or the Epics were made some other way) and Jira a
 **Built:** `export.py`, `POST /api/epics/export`, and a "Files for the Mise agent" section on the Epics page (per-Epic download, one combined download, and "Save to the output folder", which writes `output/epics/KEY.epic.yaml` and `output/epics.resolved.yaml`). The text comes from the Epics file with known keys swapped, not from Jira, so a person's edit in Jira is not exported; the database is the only thing read. Epics without a Jira issue are listed, not exported; an exported file that still mentions an uncreated Epic says so. Tests: `tests/test_export.py` (14).
 **Done when:** a Mise agent can be given one exported file and see the real key.
 
+## Phase 10b: Team-managed support, Epic and Story (done, live-checked on DROP)
+
+The target site is team-managed, and the app creates and edits only Epics and Stories. This phase found out what changes there and made the field check, Setup and the guides work for both project styles. Nothing site-specific is hard-coded: every project id, issue type id and field id is resolved live, per project. Findings: `docs/support/team-managed-findings.md`.
+
+**What was built**
+- **Per-project results.** Each configured project passes or fails on its own and carries its `style`. `field_ids.json` holds only the projects that passed the latest run, written atomically, and is removed when none passed. A project missing from the cache is rebuilt live by the Upload (edit) flow and the Epics page, never read from a stale entry.
+- **Style.** Read once per project: Jira's `style`, then `simplified`, then an optional `"style"` on the project in `config.json` if Jira refuses the project read (a 404 is never treated as "refused"). Carried in the discovery result, the cache, the Field check page and the self-check (one line per project).
+- **Team-managed check.** No context or screen reads. The project's own create metadata decides what is create-ready and supplies the issue type ids and the field ids, matched by exact name and type. A field the site list hides is still found on the layout; a space-scoped field with the same name is resolved by what is on that layout; a field on one issue type's layout but not the other fails only that type. Company-managed discovery is unchanged.
+- **Setup.** Never plans or applies anything for a team-managed project, and `apply` refuses any item belonging to one (no write is sent). The Setup page shows a live checklist per team-managed project (read with the writer account, no admin needed) and links to the new guide `docs/support/SETUP-team-managed-fields.md` (rendered at `/help/team-managed`, with the same drift tests as the accounts guide).
+- **JQL.** The only builder (the Epic duplicate search) quotes the project key through `jql_quote`, tested with `DROP`, a reserved word.
+- **Docs.** The accounts guide no longer says team-managed is refused; `read:project:jira` is listed for the writer. `config.example.json` is unchanged (`style` is optional).
+- **Tests.** `tests/test_team_managed.py` (fake Jira scripted for both styles): style detection and fallbacks, a check where `GET /field` hides fields but create metadata shows them, a field missing on one issue type only, per-project failure and caching, Setup apply refused, the create gate, the guide drift tests, JQL quoting, and a company-managed regression. The existing suite still passes.
+
+**Live results** (site `rooting-for-data`, writer account only, throwaway directories outside the repo, nothing deleted)
+- **Field check:** DROP (`next-gen`, project 10037, Epic 10052, Story 10053) and TRASH (`classic`, project 10036, Epic 10000, Story 10017) both pass, with GET calls only. The seven custom fields are site-wide, with the same ids in both projects.
+- **Epic create (DROP-2):** `201`. All five fields identical to what was sent. The gate, duplicate check, `created` snapshot and pending references behaved as designed; the 8 mentions of other Epics stayed as proposed keys and were recorded as pending.
+- **Story create (DROP-3) under DROP-2:** `201`. **Jira accepted the Epic as the Story's `parent`.** The four custom fields, the description and the parent read back identical; gherkin and markdown code-block language tags survived; the markdown-rendered field came back as a real table with its `code` and `strong` marks, as on TRASH in Phase 8.
+- **Upload (edit) flow against DROP-1** (`/api/generate`, then `/api/send`): `PUT` returned `204`. The four custom fields read back identical, with tags and table intact; summary, description, parent and issue type were unchanged. The `PUT` carried only the four fields.
+
+**Decisions that differ from the plan**
+- Setup never plans or applies anything for a team-managed project; a person adds the fields in the space's layout editor and the Setup page shows a live checklist instead.
+- `field_ids.json` holds only the projects that passed the latest run (it was all-or-nothing before) and is removed when none passed, so a failed project is rebuilt live.
+- A project's cache entry now carries its `style`, so the saved TRASH fixture gained `"style": "classic"`.
+- **The app no longer caches pages or static files** (templates reload on change and static files are sent with `Cache-Control: no-cache`). Found while reviewing the UI: a running copy kept serving an old page after the code changed, so edits looked like they had not happened.
+- The create gate (`check_gate`) skips the "create it on the Setup page" wording for team-managed projects and shows the layout instruction instead.
+
+**Verified by the user**
+- In Jira's UI, the rich text of DROP-2 (Epic) and DROP-3 (Story) renders correctly: the proposed keys appear as plain text, the gherkin and markdown code blocks display as code blocks, and the test-specifications table is a real table.
+- Deleting an Epic in Jira (done on DROP) gives no prompt, and its child Stories simply lose their parent. See "Deleted in Jira" under Phase 11.
+
+**Not verified**
+- An Epic as a Story's parent was verified on **DROP only**. TRASH (company-managed) and any other project were not tried; the Phase 11 gate verifies `parent` against Story create metadata in the target project, and shows Jira's own error if a create is refused.
+- Story **create** was run through a one-off script, not through a Phase 11 flow (which does not exist yet). Epic create ran through the app's own endpoints.
+- A **space-scoped field with the same name as a site-wide one** was tested only against the fake Jira, not a real space.
+- The **project-read-refused fallback** (style taken from `config.json`) was tested only against the fake; the writer could read both projects live.
+- A **project that is neither readable nor styled** in `config.json` fails as designed (offline test); not tried live.
+- Setup's company-managed apply was not re-run live (offline suite only); the admin account was not used at all in this phase.
+- Pages in a browser: the new Setup checklist, Field check layout and the guide page were covered by route and script tests, not looked at by eye.
+- Nothing about **Task or Bug** was tested or added: they are not managed by the app.
+
 ## Phase 11: Story create flow
 
 - Story level accepts one or many `[key]_YAML.md` files for one Epic; they are processed as a set.
-- Gate: `parent` exists and is an Epic (`GET issue`, issue type name), and `parent` is available on Story create metadata.
+- Gate: `parent` exists and is an Epic (`GET issue`, issue type name), and `parent` is available on the Story create metadata **of the target project** (checked live, per project: issue type ids differ between projects and between company- and team-managed ones, so nothing is carried over). Do not assume an Epic is accepted as a parent: Jira accepted it on the team-managed DROP in Phase 10b, but a refusal on another project is shown as Jira's own error text, verbatim, and never retried or worked around.
+- Team-managed projects: Story fields come from that project's own create metadata like Epic fields do (Phase 10b); a Story field missing from the Story layout stops Story creation in that project only, with the layout instruction.
 - Create each Story with `parent` set, the custom fields, and its own key swapped where it appears in its text. Record the key map.
 - Dependencies: queue each link; `POST /rest/api/3/issueLink` as soon as both ends exist. Report anything still pending at the end of the set.
 - Replace the old edit-only screen with a mode inside Story level: "Create" or "Edit existing", so the current edit flow is preserved.
+- **Deleted in Jira.** A person can delete a registered Epic or Story in Jira (verified on DROP: deleting an Epic gives no prompt, and its child Stories simply lose their parent). The app must cope, for Epics (the Phase 9 update, guard read and duplicate flows) as well as Stories:
+  - When a registered issue returns **404** on `GET` or `PUT`, report it as "registered here, no longer in Jira", naming both keys (the proposed key and the Jira key). Do **not** retry and do **not** recreate it.
+  - Offer an explicit, confirmed **"forget this mapping"** action. It removes the `issue_map` row, resolves or re-queues the pending references and links that involved it, and **keeps its snapshot history**. The confirmation says it changes only this app's database, never Jira.
+  - The **parent gate** shows the same message when the parent (an Epic) has been deleted, instead of a generic error, and offers the same action.
+  - A 404 must not be confused with "the account cannot see it" (Jira also answers 404 for that): the message says "not found, or not visible to the writer account".
+  - Tests: 404 on update, 404 on the guard read, 404 on the parent check; forget removes the mapping but leaves the snapshot history intact; pending references and links are resolved or re-queued; a forgotten Epic can be created again afterwards.
 
 **Tests:** parent missing or not an Epic is refused; links created only when both ends exist; whole-set processing.
-**Live check:** push two linked Stories under a TRASH Epic.
+**Live check:** push two linked Stories under an Epic, on DROP (team-managed, where `parent` at create is already shown to work) and on TRASH (company-managed).
 **Done when:** that live check passes.
 
 ## Phase 12: Documentation and clean-up
@@ -323,6 +370,14 @@ For when the database is lost (or the Epics were made some other way) and Jira a
 - Update the Epic Generation and Mise prompts (outside this repo) per the ADR table: key format, `proposed_key`, real-key `parent`, the removed ask-the-human rule.
 - Regenerate `epics.yaml` with the new key format and Epic-02's missing note.
 - Final pass: remove dead code (`X-TBD-n`, the old placeholder input), confirm `.gitignore` covers every local file, run the whole test suite.
+- **Pre-real-site review** (before the tool is pointed at the target site):
+  - Bind to `127.0.0.1` only, and confirm it in the start script and in `app.run`.
+  - Add a `Host` or `Origin` check, or a per-run token, on every route that writes to Jira or to disk (create, update, send, setup apply, adopt/merge/decline, export with `write`).
+  - Use `yaml.safe_load` everywhere YAML is read, and check no other loader is used.
+  - Review what the logs and `jira_trace*.jsonl` contain: no credentials, tokens, cloud id or issue text that should not be kept.
+  - Pin the dependencies in `requirements.txt` and run a dependency audit.
+  - Confirm the batch file really stops the server (no orphaned process left listening).
+  - Write `docs/security-notes.md` for the reviewer: what the app can do, with which scopes, what it stores, and the checks above.
 
 ## Dependencies between phases
 

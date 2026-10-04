@@ -212,11 +212,12 @@ class ProjectProblems(DiscoveryCase):
         self.assertIn("DEMO, TRASH", result["problems"][0])  # sorted
         self.assertEqual(result["projects"], {})
 
-    def test_a_team_managed_project_is_refused(self):
-        trash(self.fake, project=(200, {"id": "10003", "key": "TRASH", "style": "next-gen"}))
+    def test_a_project_whose_style_cannot_be_told_asks_for_it_in_config(self):
+        trash(self.fake, project=(200, {"id": "10003", "key": "TRASH"}))
         result = self.run_discovery()
         self.assertFalse(result["ok"])
-        self.assertIn("team-managed", result["problems"][0])
+        self.assertIn('set "style" for it in config.json', result["problems"][0])
+        self.assertIsNone(result["results"]["TRASH"]["style"])
 
     def test_an_issue_type_missing_from_the_project_is_reported(self):
         trash(self.fake, types=[{"id": "10017", "name": "Story"}])
@@ -378,14 +379,14 @@ class Cache(DiscoveryCase):
             self.assertTrue((Path(tmp) / "field_ids.report.json").is_file())
             self.assertFalse((Path(tmp) / "field_ids.json.tmp").exists())  # replaced atomically, no leftovers
 
-    def test_a_failed_result_writes_only_the_report_and_keeps_the_old_cache(self):
+    def test_a_result_where_no_project_passed_writes_only_the_report_and_removes_the_old_cache(self):
         trash(self.fake, fields=field_list(Phase=None))
         result = self.run_discovery()
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "field_ids.json"
             path.write_text(json.dumps(SAVED), encoding="utf-8")
             self.assertFalse(write_cache(result, path))
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), SAVED)  # untouched
+            self.assertFalse(path.exists())  # a stale entry for a failed project is never left to be trusted
             report = json.loads((Path(tmp) / "field_ids.report.json").read_text(encoding="utf-8"))
             self.assertFalse(report["ok"])
 

@@ -31,7 +31,7 @@ import requests
 import keys
 import snapshots
 from adf import adf_to_text
-from field_discovery import discover, problem_text
+from field_discovery import NEXT_GEN, discover, problem_text
 from fieldmap import fields_for
 from intake import Epic, EpicFile
 from jira_client import JiraClient, JiraError
@@ -61,10 +61,15 @@ def label_for(canonical: str, file: EpicFile | None = None) -> str:
     return f"@@Epic-{int(numbers[0]):02d}@@" if kind == "epic" else canonical
 
 
+def jql_quote(value: str) -> str:
+    """A JQL string literal. A project key can be a reserved word (DROP is one), so keys are always quoted."""
+    return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def find_issues(client: JiraClient, project: str, issue_type_id: str) -> list[dict]:
     """Every issue of one type in a project, as {key, id, summary}. (JQL cannot test a summary for equality,
     so we fetch the project's Epics, which are few, and compare exactly.)"""
-    jql = f'project = "{project}" AND issuetype = {issue_type_id}'
+    jql = f"project = {jql_quote(project)} AND issuetype = {issue_type_id}"
     found: list[dict] = []
     token = None
     while True:
@@ -103,8 +108,9 @@ def check_gate(client: JiraClient, config: dict, project: str, issue_type: str =
         reasons += [p for p in result["problems"] if p.startswith(f"{project}:")] or \
                    [f"{project} has no {issue_type} issue type the app can use. Check config.json and the Field check page."]
     else:
+        team = (result["results"].get(project) or {}).get("style") == NEXT_GEN  # its layout message below says what to do
         for name, f in entry["fields"].items():
-            if not f.get("id"):
+            if not f.get("id") and not team:
                 if f["status"] == "missing":
                     reasons.append(problem_text(name, {"status": "missing"}))
                 else:
