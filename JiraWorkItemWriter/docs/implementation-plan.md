@@ -292,7 +292,7 @@ For when the database is lost (or the Epics were made some other way) and Jira a
 **Tests:** `tests/test_reconcile.py` (engine, including the full recovery scenario) and `AdoptingExistingEpics` in `tests/test_app_epics.py` (routes: GET-only reconcile, adopt writes nothing, validation, exact `confirm`, no secrets).
 **Live check (to do):** throwaway database against TRASH, adopt existing Epics, confirm no write calls.
 
-## Phase 10: Epic export
+## Phase 10: Epic export (done)
 
 - After each create (and on demand), write:
   - `output/epics/TRASH-12.epic.yaml`: the bare Epic block, `key` = real Jira key, `proposed_key` = `@@Epic-03@@`, text with known keys swapped in.
@@ -302,6 +302,7 @@ For when the database is lost (or the Epics were made some other way) and Jira a
 - Export is allowed before all Epics exist; remaining `@@Epic-NN@@` tokens stay and a banner says which Epics are still pending.
 
 **Tests:** round trip (export then re-ingest gives the same Epic), block scalars preserved, ordering.
+**Built:** `export.py`, `POST /api/epics/export`, and a "Files for the Mise agent" section on the Epics page (per-Epic download, one combined download, and "Save to the output folder", which writes `output/epics/KEY.epic.yaml` and `output/epics.resolved.yaml`). The text comes from the Epics file with known keys swapped, not from Jira, so a person's edit in Jira is not exported; the database is the only thing read. Epics without a Jira issue are listed, not exported; an exported file that still mentions an uncreated Epic says so. Tests: `tests/test_export.py` (14).
 **Done when:** a Mise agent can be given one exported file and see the real key.
 
 ## Phase 11: Story create flow

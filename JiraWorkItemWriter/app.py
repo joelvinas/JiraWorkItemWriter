@@ -12,6 +12,7 @@ import markdown
 import requests
 from flask import Flask, jsonify, render_template, request
 
+import export
 import reconcile
 import selfcheck
 from epic_flow import EpicFlow, check_gate
@@ -215,6 +216,20 @@ def epics_list():
             epics.append({"canonical": epic.canonical, "proposed": epic.proposed, "summary": epic.summary,
                           "warnings": epic.warnings, **state})
         return jsonify(ok=True, shape=file.shape, file_warnings=file.warnings, epics=epics, waiting=flow.waiting(file))
+
+
+@app.post("/api/epics/export")
+@json_errors
+def epics_export():
+    """The Epics that exist in Jira, as files for the Mise agent. Reads only our database; `write: true` also saves them under output/."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, _):
+        result = export.build(file, flow.store)
+        if body.get("write") is True:
+            export.write(result, settings.base_dir)
+        return jsonify(ok=True, files=[asdict(f) for f in result.files],
+                       combined=asdict(result.combined) if result.combined else None,
+                       not_created=result.not_created, written=result.written)
 
 
 @app.post("/api/epics/prepare")
