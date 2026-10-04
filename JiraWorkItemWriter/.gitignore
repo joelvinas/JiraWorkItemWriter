@@ -9,3 +9,7 @@ __pycache__/
 *.pyc
 .venv/
 .vs/*
+workitems.db
+workitems.db-journal
+workitems.db-wal
+workitems.db-shm

@@ -14,6 +14,7 @@ These tests are for development only: drop the write tests once the working vers
 import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -62,6 +63,11 @@ CONTENT = {
 
 def say(*parts):
     print("  live:", *parts, file=sys.stderr)
+
+
+def discover_cache(client, config):
+    """The field cache, rebuilt from Jira when there is no field_ids.json."""
+    return cache_from(discover(client, config))
 
 
 @unittest.skipUnless(LIVE, "set RUN_LIVE=1 to run against Jira")
@@ -123,6 +129,26 @@ class LiveReadOnly(unittest.TestCase):
             self.assertEqual(list(project["issue_types"][issue_type]["fields"]), list(entry["fields"]))
         say("found all", len(cache["fields"]), "fields with the right types and yaml keys:",
             {n: f["id"] for n, f in cache["fields"].items()})
+
+    def test_snapshots_are_stable_on_a_real_issue(self):
+        """Record the managed fields of a real issue, read it again, and compare: no change, and nothing out of scope recorded."""
+        from field_discovery import ids_for, load_cache
+        from store import Store
+        import snapshots
+        found = self.client.get("/search/jql", jql=f"project = {self.project} AND issuetype = Story ORDER BY created DESC", maxResults=1, fields="summary")
+        if not found.get("issues"):
+            self.skipTest("no Story in the project to look at")
+        key = found["issues"][0]["key"]
+        ids = ids_for(load_cache(Settings(ROOT).field_ids_path) or discover_cache(self.client, self.config), self.project, "Story")
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "w.db")
+            first = self.client.get(f"/issue/{key}")
+            snap = snapshots.record(store, first, ids, "created")
+            again = snapshots.check(store, self.client.get(f"/issue/{key}"), ids)
+        say(f"{key}: recorded {len(snap.fields)} managed fields {sorted(snap.fields)}; changes on a second read: {len(again.changes)}")
+        self.assertEqual(set(snap.fields), set(snapshots.managed_field_ids(ids)))
+        self.assertNotIn("comment", snap.fields)
+        self.assertFalse(again.drifted)
 
     def test_link_types(self):
         types = self.client.get("/issueLinkType")["issueLinkTypes"]
@@ -247,6 +273,52 @@ class LiveWrite(unittest.TestCase):
         self.assertEqual(adf_to_text(spec_doc), adf_to_text(field_to_adf(SPEC_TABLE, "markdown-rendered")))
         say("read back: Epic text and key swap, Story parent and link, gherkin and markdown code blocks, "
             "raw prompt with its embedded table, and the test specifications as a real table all match what was sent")
+
+
+    def test_the_guard_catches_a_persons_edit_and_ignores_a_comment(self):
+        """The whole point of the snapshot tables, on a real Epic: edit, comment, guard, write, re-baseline."""
+        import snapshots
+        from field_discovery import ids_for, load_cache
+        from store import Store
+        c = self.client
+        ids = ids_for(load_cache(Settings(ROOT).field_ids_path) or discover_cache(c, self.config), self.project, "Epic")
+        text = EPIC["description"]
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "w.db")
+            epic = c.post("/issue", {"fields": {
+                "project": {"key": self.project}, "issuetype": {"name": "Epic"}, "summary": f"[snapshot test] Epic {time.strftime('%H:%M:%S')}",
+                "description": field_to_adf(text, "text"), self.field_id["Phase"]: EPIC["phase"],
+                self.field_id["Document Section Reference"]: EPIC["document_section_reference"],
+                self.field_id["Relative Complexity Note"]: field_to_adf(EPIC["relative_complexity_note"], "text")}})
+            key = epic["key"]
+            snapshots.record(store, c.get(f"/issue/{key}"), ids, "created")  # the baseline is what Jira says, after our write
+            say("created", key, "and recorded its managed fields")
+
+            c.post(f"/issue/{key}/comment", {"body": text_to_adf("a reviewer's comment")})
+            c.put(f"/issue/{key}", {"update": {"labels": [{"add": "reviewed"}]}})
+            quiet = snapshots.guard(store, c.get(f"/issue/{key}"), ids, only=["description"])
+            say("after a comment and a label: blocked =", quiet.blocked)
+            self.assertFalse(quiet.blocked)
+
+            c.put(f"/issue/{key}", {"fields": {self.field_id["Phase"]: "Phase 2"}})
+            elsewhere = snapshots.guard(store, c.get(f"/issue/{key}"), ids, only=["description"])
+            say("after a person edits Phase, guarding only the description: blocked =", elsewhere.blocked)
+            self.assertFalse(elsewhere.blocked)
+
+            c.put(f"/issue/{key}", {"fields": {"description": field_to_adf(text.replace("Slurm batch jobs", "Slurm jobs"), "text")}})
+            caught = snapshots.guard(store, c.get(f"/issue/{key}"), ids, only=["description"])
+            say("after a person edits the description: blocked =", caught.blocked,
+                "| fields:", [(ch.field_id, ch.kind) for ch in caught.comparison.changes])
+            self.assertTrue(caught.blocked)
+            self.assertEqual([(ch.field_id, ch.kind) for ch in caught.comparison.changes], [("description", snapshots.WORDS)])
+            self.assertEqual(caught.observed.event, "observed")
+
+            c.put(f"/issue/{key}", {"fields": {"description": field_to_adf(text.replace("PROJ-Epic-02", "TRASH-1"), "text")}})  # our fix-up
+            snapshots.record(store, c.get(f"/issue/{key}"), ids, "updated")
+            history = store.snapshot_history(epic["id"])
+            say("history:", [s.event for s in history])
+            self.assertEqual([s.event for s in history], ["created", "observed", "updated"])
+            self.assertFalse(snapshots.check(store, c.get(f"/issue/{key}"), ids, only=["description"]).drifted)
 
 
 if __name__ == "__main__":

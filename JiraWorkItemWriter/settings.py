@@ -24,6 +24,7 @@ WRITER_FILE = ".env.writer"
 ADMIN_FILE = ".env.admin"
 CONFIG_FILE = "config.json"
 FIELD_IDS_FILE = "field_ids.json"
+DATABASE_FILE = "workitems.db"
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
 KNOWN_FIELD_TYPES = (f"{CF}:textfield", f"{CF}:textarea")
@@ -130,6 +131,11 @@ class Settings:
     def __init__(self, base_dir: str | Path, gateway: str = GATEWAY):
         self.base_dir = Path(base_dir)
         self.gateway = gateway
+
+    @property
+    def database_path(self) -> Path:
+        """The SQLite file holding the key map, pending items and snapshots (git-ignored)."""
+        return self.base_dir / DATABASE_FILE
 
     @property
     def field_ids_path(self) -> Path:

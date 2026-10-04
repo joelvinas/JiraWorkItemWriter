@@ -106,6 +106,43 @@ class Installation(unittest.TestCase):
         self.field_map.write_text("[]", encoding="utf-8")
         self.assertEqual(self.run_checks()["field-map"]["status"], FAIL)
 
+    def test_the_database_is_created_on_first_use_and_described(self):
+        self.assertFalse((self.dir / "workitems.db").exists())
+        check = self.run_checks()["database"]
+        self.assertEqual(check["status"], OK)
+        self.assertIn("Schema 1", check["message"])
+        self.assertIn("0 issue(s) registered", check["message"])
+        self.assertTrue((self.dir / "workitems.db").is_file())
+
+    def test_the_database_check_counts_what_is_in_it(self):
+        from store import Store
+        store = Store(self.dir / "workitems.db")
+        store.register_issue("epic:1", "@@Epic-01@@", "Epic", "TRASH", "TRASH-12", 10051)
+        store.record_snapshot(10051, "TRASH-12", "created", {"summary": "x"})
+        store.add_pending_ref("epic:1", "epic:7")
+        message = self.run_checks()["database"]["message"]
+        self.assertIn("1 issue(s) registered", message)
+        self.assertIn("1 snapshot(s) kept", message)
+        self.assertIn("1 reference(s)", message)
+
+    def test_a_damaged_database_file_fails_with_advice(self):
+        (self.dir / "workitems.db").write_bytes(b"this is not a sqlite file at all" * 50)
+        check = self.run_checks()["database"]
+        self.assertEqual(check["status"], FAIL)
+        self.assertIn("Could not open", check["message"])
+        self.assertIn("move it aside", check["message"])
+
+    def test_a_database_from_a_newer_version_fails_clearly(self):
+        import sqlite3
+        from store import Store
+        Store(self.dir / "workitems.db")
+        conn = sqlite3.connect(self.dir / "workitems.db")
+        conn.execute("PRAGMA user_version = 99")
+        conn.close()
+        check = self.run_checks()["database"]
+        self.assertEqual(check["status"], FAIL)
+        self.assertIn("newer version", check["message"])
+
     def test_a_missing_guide_is_only_a_warning(self):
         self.guide.unlink()
         self.assertEqual(self.run_checks()["guide"]["status"], WARN)

@@ -15,10 +15,12 @@ from __future__ import annotations
 import importlib.metadata
 import importlib.util
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
 from settings import SettingsError, Settings, read_config, read_credentials
+from store import Store, StoreError
 
 OK, WARN, FAIL, SKIPPED = "ok", "warn", "fail", "skipped"
 MIN_PYTHON = (3, 9)
@@ -116,10 +118,27 @@ def _guide(path: Path) -> dict:
     return check("guide", "Setup guide", WARN, "docs/support/SETUP-service-accounts.md is missing, so the Setup guide page cannot be shown.")
 
 
+def _database(settings: Settings) -> dict:
+    """The work item database opens (it is created on first use) and is the schema this version understands."""
+    path = settings.database_path
+    try:
+        store = Store(path)
+        counts = store.counts()
+        version = store.schema_version
+    except StoreError as exc:
+        return check("database", path.name, FAIL, str(exc))
+    except (sqlite3.Error, OSError) as exc:
+        return check("database", path.name, FAIL, f"Could not open it: {exc}. If the file is damaged, move it aside and the app will start a fresh one.")
+    waiting = counts["pending_ref"] + counts["pending_link"]
+    return check("database", path.name, OK,
+                 f"Schema {version}. {counts['issue_map']} issue(s) registered, {counts['snapshot']} snapshot(s) kept, "
+                 f"{waiting} reference(s) and link(s) recorded.")
+
+
 def installation(settings: Settings, field_map_path: Path, guide_path: Path) -> list[dict]:
     """The offline checks: nothing here calls Jira."""
     return [_python(), _packages(), _config(settings), _writer_file(settings), _admin_file(settings),
-            _field_map(field_map_path), _guide(guide_path)]
+            _field_map(field_map_path), _database(settings), _guide(guide_path)]
 
 
 # --------------------------------------------------------------------------- Jira checks (given what Jira said)

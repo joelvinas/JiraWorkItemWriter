@@ -181,7 +181,30 @@ New `keys.py` and changes to `jira_payload.py`.
 **Tests:** `Epic-1` never matches inside `Epic-17`; both formats; bare vs list Epic input; wrong-level files rejected.
 **Done when:** the unit tests pass for both formats and `epics.yaml` (after you update it) parses.
 
-## Phase 7: Persistence
+## Phase 7: Persistence (done)
+
+Built: `store.py` (SQLite, no ORM; one file, `workitems.db`, git-ignored), `snapshots.py` (take a snapshot from Jira's JSON, compare field by field, the overwrite guard), `Settings.database_path`, a **Database** row in the self-check's installation list, and tests: `tests/test_store.py` (48), `tests/test_snapshots.py` (38), 5 more in `tests/test_selfcheck.py`, and two live tests.
+
+**Tables** (schema version 1, kept in `PRAGMA user_version`; a database from a newer version is refused with a message):
+- `issue_map`: canonical proposed key (primary key), the key as written, issue type, project, Jira key, Jira id (both unique), created_at, upload id (a GUID).
+- `pending_ref`: source, target, status (`pending` or `resolved`), created_at, resolved_at. Answers both directions: who is waiting for this key, and what is this issue waiting for.
+- `pending_link`: link type, inward, outward, status (`pending`, `created`, `failed`), message; unique per link. A link is *ready* only when both ends are in `issue_map`.
+- `snapshot`: `uid` (GUID, primary key), `issue_id`, `issue_key`, `entry_date` (UTC, microseconds), `event` (`created`, `updated`, `observed`); unique on `issue_id` + `entry_date`.
+- `snapshot_field`: `uid` (foreign key, cascades), `field_id`, `field_value` (exactly what Jira returned, as canonical JSON text; `null` for an empty field), `value_hash` (SHA-256 of that text); primary key `uid` + `field_id`.
+
+**Behaviour worth knowing**
+- Proposed keys are stored in canonical form, so `@@Epic-03@@` and `PROJ-Epic-03` are one row; `key_map()` returns exactly what `keys.render` takes.
+- **Duplicate protection:** registering a proposed key that already has a different issue, or an issue that already belongs to another proposed key, is refused with a message. Registering the same pair again changes nothing.
+- **Nothing is replaced.** Every write adds a snapshot; the latest `entry_date` per issue is the baseline. Two writes in one instant, or a clock that goes backwards, still come out strictly ordered.
+- **Deleting `workitems.db` is safe, but it forgets everything.** The file is created when the app first needs it, and a missing or empty file is rebuilt the next time anything touches it, even if it was deleted while the app was running (tested; the first version failed with "no such table" in that case and was fixed). What was in it is gone, not restored: the proposed-key to Jira-key map, the pending references and links, and the snapshot history. Until Phase 9's duplicate check exists, an Epic already in Jira would not be recognised as created; that check (a JQL search before every create) is what protects against it.
+- **Transactions:** every operation is atomic, and `store.tx()` groups several so all happen or none do (tested, including a refused snapshot leaving nothing behind).
+- **Managed fields** are `summary`, `description`, `parent` (recorded as its key) and the configured custom fields for the issue type. Comments, labels, status, assignee, links added by people and any field out of scope are never recorded or compared.
+- **Comparison is field by field and exact.** A change is labelled on the spot: for rich-text fields *words changed* or *formatting only* (both values flattened to text); for plain values *value changed*. A configured field with no earlier record is *not tracked yet*, which is not drift, and so is a missing baseline.
+- **The overwrite guard** compares only the fields about to be overwritten, so a person editing Phase does not block a description fix-up. When it finds a change it records an `observed` snapshot of what Jira holds before anything is written, so the person's edit stays in the history; nothing is recorded when nothing changed.
+
+**Live (TRASH):** on a real Story, the managed fields were recorded (7 of them, no comment data) and a second read showed no change. On a real Epic: a comment and a label did not block; a person editing Phase did not block a guard on the description; a person editing the description was caught as exactly that field, *words changed*; and the history ended `created`, `observed`, `updated`.
+
+*Original design notes follow.*
 
 New `store.py` (SQLite, git-ignored file).
 - `issue_map`: proposed_key (PK), jira_key, jira_id, issue_type, project, created_at, upload_id (GUID).
