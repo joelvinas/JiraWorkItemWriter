@@ -72,9 +72,9 @@ class Guide(unittest.TestCase):
         self.assertIn("SETUP-service-accounts.md", r.get_data(as_text=True))
 
     def test_every_page_links_to_every_other(self):
-        for url in ("/", "/fields", "/setup", "/selfcheck", "/help/setup"):
+        for url in ("/epics", "/", "/fields", "/setup", "/selfcheck", "/help/setup"):
             page = self.client.get(url).get_data(as_text=True)
-            for target in ("/", "/fields", "/setup", "/selfcheck", "/help/setup"):
+            for target in ("/epics", "/", "/fields", "/setup", "/selfcheck", "/help/setup"):
                 if target != url:
                     self.assertIn(f'href="{target}"', page, f"{url} should link to {target}")
 

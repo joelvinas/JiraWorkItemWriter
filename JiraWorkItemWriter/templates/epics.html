@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Epics</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body data-configured="{{ 'false' if (writer_error or config_error) else 'true' }}" data-site="{{ site }}">
+
+<header class="masthead">
+  <h1>Epics</h1>
+  <p>Create the Epics from the Epic Generation file in Jira, one at a time. As each Epic is created, the other Epics' mentions of it are updated with its real Jira key.</p>
+  {% with page="epics" %}{% include "_nav.html" %}{% endwith %}
+</header>
+
+<div class="layout">
+  <section class="rail" aria-label="Inputs">
+    <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose an Epics file">
+      <input type="file" id="file" accept=".yaml,.yml,.md,.txt" hidden>
+      <p class="drop-title" id="dropTitle">Drop the Epics file here</p>
+      <p class="drop-sub" id="dropSub">or click to choose one</p>
+    </div>
+
+    <div class="field">
+      <label for="project">Jira project</label>
+      <select id="project">
+        {% for p in projects %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="epicSelect">Epic</label>
+      <select id="epicSelect" disabled aria-label="Epic to create"></select>
+      <p class="hint" id="progress">Choose a file to see its Epics.</p>
+    </div>
+
+    <p id="error" class="error" role="alert" hidden></p>
+    <ul id="fileWarnings" class="warnings" hidden></ul>
+
+    <p class="conn {{ 'bad' if (writer_error or config_error) else '' }}">
+      {% if writer_error %}{{ writer_error }}{% elif config_error %}{{ config_error }}{% else %}Creates as the writer account, through the Atlassian gateway.{% endif %}
+    </p>
+  </section>
+
+  <main class="stage" aria-live="polite">
+    <section id="reconcile" hidden>
+      <h2 class="section">Already in Jira?</h2>
+      <p class="hint">Jira already has Epics that look like some in this file, but this database does not know them (for example the database was deleted). Nothing in this section writes to Jira: it only records which Jira issue is which Epic.</p>
+      <p id="reconcileState" class="note" hidden></p>
+
+      <h3 id="sameHead" hidden>Same as the file</h3>
+      <ul id="sameList" class="actions-list"></ul>
+      <button id="adoptSelected" type="button" class="primary" hidden>Register the selected as already created</button>
+
+      <h3 id="differsHead" hidden>Different from the file: your decision</h3>
+      <ul id="differsList" class="actions-list"></ul>
+
+      <h3 id="ambigHead" hidden>More than one possible match</h3>
+      <ul id="ambigList" class="actions-list"></ul>
+
+      <p id="reconcileOutcome" class="note" hidden></p>
+    </section>
+
+    <div id="empty" class="empty">
+      <h2>No Epic chosen yet</h2>
+      <p>Choose the Epics file, pick an Epic, and review the request. Nothing is sent to Jira until you press Create and confirm.</p>
+    </div>
+
+    <div id="detail" hidden>
+      <h2 id="epicTitle" class="section"></h2>
+      <p id="state" class="note" hidden></p>
+      <p id="gate" class="note" hidden></p>
+      <ul id="gateReasons" class="warnings" hidden></ul>
+      <ul id="warnings" class="warnings" hidden></ul>
+
+      <div id="duplicates" class="note" hidden>
+        <p id="duplicatesText"></p>
+        <ul id="duplicatesList"></ul>
+        <p class="hint">If one of these is the same Epic (for example after the database was deleted), do not create it again. Adopting an existing Epic is not built yet.</p>
+        <button id="createAnyway" type="button" class="ghost">Create another one anyway</button>
+      </div>
+
+      <div id="pickerBox" class="note" hidden>
+        <p>Is this Epic already in Jira under a different summary? Choose it to use it as this Epic instead of creating a new one.</p>
+        <select id="picker" aria-label="An Epic that already exists in Jira"></select>
+        <button id="usePicked" type="button" class="ghost">Use it as this Epic...</button>
+      </div>
+
+      <div class="request" id="requestBox">
+        <div class="request-head">
+          <span class="verb">POST</span>
+          <code>/rest/api/3/issue</code>
+        </div>
+        <pre id="body" class="outcome-detail" tabindex="0" aria-label="Request body"></pre>
+        <div class="request-foot">
+          <button id="copy" type="button" class="ghost">Copy JSON</button>
+          <button id="create" type="button" class="primary send" disabled>Create in Jira</button>
+        </div>
+      </div>
+
+      <p id="pendingNote" class="note" hidden></p>
+      <p id="fixupNote" class="note" hidden></p>
+
+      <p id="outcome" class="outcome" hidden></p>
+      <ul id="fixups" class="actions-list"></ul>
+
+      <h2 class="section">Where each part goes</h2>
+      <div class="map-wrap">
+        <table class="map">
+          <thead>
+            <tr><th scope="col">YAML key</th><th scope="col">Jira field</th><th scope="col">Stored as</th><th scope="col" class="num">Characters</th><th scope="col">Starts with</th></tr>
+          </thead>
+          <tbody id="mapBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <h2 class="section" id="waitingHead" hidden>Waiting for an update</h2>
+    <p class="hint" id="waitingHint" hidden>These Epics are in Jira but their text still mentions an Epic by its proposed key. They are updated automatically when that Epic is created.</p>
+    <ul id="waiting" class="actions-list"></ul>
+    <p id="waitingOutcome" class="note" hidden></p>
+    <button id="retry" type="button" class="ghost" hidden>Update the ones that are ready</button>
+  </main>
+</div>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <h2 id="confirmTitle">Create this Epic?</h2>
+    <p id="confirmText"></p>
+    <div class="dialog-actions">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" class="primary" id="confirmOk">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="{{ url_for('static', filename='epics.js') }}"></script>
+</body>
+</html>

@@ -1,19 +1,25 @@
-"""Small local web app: story YAML in, Jira edit-issue JSON out, optional send."""
+"""Small local web app: create Epics in Jira from the Epics file, and edit stories from story YAML."""
 
 from __future__ import annotations
 
+import functools
 import re
+from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 import markdown
 import requests
 from flask import Flask, jsonify, render_template, request
 
+import reconcile
 import selfcheck
+from epic_flow import EpicFlow, check_gate
 from field_discovery import discover, load_cache, write_cache
 from field_setup import apply as setup_apply
 from field_setup import plan as setup_plan
 from fieldmap import FieldMapError, fields_for
+from intake import parse_epics
 from jira_client import JiraClient, JiraError
 from jira_payload import (
     ISSUE_KEY_RE,
@@ -23,6 +29,7 @@ from jira_payload import (
     parse_story,
 )
 from settings import Settings, SettingsError
+from store import Store, StoreError
 
 BASE_DIR = Path(__file__).resolve().parent
 # Credentials come from .env.writer (see settings.py). Tests replace this object.
@@ -111,6 +118,184 @@ def index():
         writer_error=status["writer_error"],
         map_error=map_error,
     )
+
+
+# --------------------------------------------------------------------------- Epics
+class ApiError(Exception):
+    """A request the app refuses, with a message for the person and an HTTP status."""
+
+    def __init__(self, message: str, status: int = 400, **extra):
+        super().__init__(message)
+        self.status, self.extra = status, extra
+
+
+def json_errors(fn):
+    """Turn every expected failure of an API route into a JSON message, never a stack trace."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ApiError as exc:
+            return jsonify(ok=False, error=str(exc), **exc.extra), exc.status
+        except (SettingsError, StoryFileError, FieldMapError) as exc:  # IntakeError is a StoryFileError
+            return jsonify(ok=False, error=str(exc)), 400
+        except StoreError as exc:
+            return jsonify(ok=False, error=f"The work item database refused that: {exc}"), 409
+        except JiraError as exc:
+            return jsonify(ok=False, error=f"Jira refused the request: {exc}"), 502
+        except requests.RequestException as exc:
+            return jsonify(ok=False, error=f"Could not reach Jira: {exc.__class__.__name__}."), 502
+
+    return wrapper
+
+
+@contextmanager
+def epic_session(body):
+    """Everything an Epics request needs: the parsed file, the flow (writer client, database, field map) and the config.
+
+    The Epics file travels with every request (the browser holds it), so the server keeps no state between them.
+    """
+    if not isinstance(body, dict):
+        raise ApiError("Send a JSON body.")
+    text = body.get("yaml_text")
+    if not isinstance(text, str) or not text.strip():
+        raise ApiError("Choose an Epics file first.")
+    config = settings.config()
+    project = str(body.get("project") or "")
+    if project not in config.get("projects", {}):
+        raise ApiError(f"config.json does not list the project {project!r}.")
+    file = parse_epics(text)
+    cache = field_cache()
+    fmap = field_map()
+    client = JiraClient(settings.writer(), gateway=settings.gateway)
+    try:
+        yield file, EpicFlow(client, Store(settings.database_path), config, cache, fmap, project), config
+    finally:
+        client.close()
+
+
+def pick_epic(file, body):
+    canonical = body.get("epic")
+    epic = next((e for e in file.epics if e.canonical == canonical), None)
+    if epic is None:
+        raise ApiError("That Epic is not in the file.")
+    return epic
+
+
+@app.get("/epics")
+def epics_page():
+    status = settings.status()
+    try:
+        projects = list(settings.config().get("projects", {}))
+    except SettingsError:
+        projects = []
+    return render_template("epics.html", writer_error=status["writer_error"], config_error=status["config_error"],
+                           projects=projects, site=settings.site())
+
+
+@app.post("/api/epics/list")
+@json_errors
+def epics_list():
+    """The Epics in the file with where each one stands, and what is still waiting. Reads only our own database."""
+    with epic_session(request.get_json(silent=True)) as (file, flow, _):
+        epics = []
+        for epic in file.epics:
+            state = flow.status_of(epic, file)
+            epics.append({"canonical": epic.canonical, "proposed": epic.proposed, "summary": epic.summary,
+                          "warnings": epic.warnings, **state})
+        return jsonify(ok=True, shape=file.shape, file_warnings=file.warnings, epics=epics, waiting=flow.waiting(file))
+
+
+@app.post("/api/epics/prepare")
+@json_errors
+def epics_prepare():
+    """The preview for one Epic: is the writer ready to create it, and exactly what would be sent. Changes nothing."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, config):
+        epic = pick_epic(file, body)
+        gate = check_gate(flow.client, config, flow.project, flow.issue_type)
+        prep = flow.prepare(epic, file)
+        return jsonify(ok=True, gate={"ok": gate.ok, "reasons": gate.reasons}, prep=asdict(prep))
+
+
+@app.post("/api/epics/create")
+@json_errors
+def epics_create():
+    """Create one Epic, then update the earlier Epics that were waiting for it.
+
+    The field check and the duplicate check are run again here, not trusted from the preview.
+    """
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, config):
+        epic = pick_epic(file, body)
+        gate = check_gate(flow.client, config, flow.project, flow.issue_type)
+        if not gate.ok:
+            raise ApiError("The writer cannot create this Epic yet: " + "; ".join(gate.reasons), 409, gate_reasons=gate.reasons)
+        result = flow.create(epic, file, allow_duplicate=body.get("allow_duplicate") is True)
+        return jsonify(ok=True, result=asdict(result))
+
+
+@app.post("/api/epics/update")
+@json_errors
+def epics_update():
+    """Update Epics whose text is waiting for a key that exists now. `force` overwrites a person's edit; it is asked for per Epic."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, _):
+        sources = body.get("sources")
+        if sources is not None and not (isinstance(sources, list) and all(isinstance(s, str) for s in sources)):
+            raise ApiError("`sources` must be a list of Epic keys.")
+        fixups = flow.update_references(file, only_sources=sources, force=body.get("force") is True)
+        return jsonify(ok=True, fixups=[asdict(f) for f in fixups], waiting=flow.waiting(file))
+
+
+@app.post("/api/epics/reconcile")
+@json_errors
+def epics_reconcile():
+    """Compare the Epics in the file that the database does not know with the Epics Jira already has. Changes nothing."""
+    with epic_session(request.get_json(silent=True)) as (file, flow, _):
+        rec = reconcile.reconcile(flow, file)
+        return jsonify(ok=True, matches=[asdict(m) for m in rec.matches], unregistered=rec.unregistered)
+
+
+@app.post("/api/epics/adopt")
+@json_errors
+def epics_adopt():
+    """Register Epics Jira already has that match the file. Each is re-checked first; nothing is written to Jira."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, _):
+        epics = body.get("epics")
+        if not isinstance(epics, list) or not epics or not all(isinstance(e, str) for e in epics):
+            raise ApiError("`epics` must be a list of Epic keys.")
+        return jsonify(ok=True, results=[asdict(r) for r in reconcile.adopt_matches(flow, file, epics)])
+
+
+def _issue_key(body) -> str:
+    key = body.get("issue_key") if isinstance(body, dict) else None
+    if not isinstance(key, str) or not ISSUE_KEY_RE.match(key):
+        raise ApiError("`issue_key` must be a Jira key such as TRASH-23.")
+    return key
+
+
+@app.post("/api/epics/merge")
+@json_errors
+def epics_merge():
+    """A person's decision: this Jira Epic is the file's Epic. Fields that differ are left alone from then on."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, _):
+        epic = pick_epic(file, body)
+        return jsonify(ok=True, result=asdict(reconcile.merge(flow, file, epic.canonical, _issue_key(body))))
+
+
+@app.post("/api/epics/decline")
+@json_errors
+def epics_decline():
+    """A person's decision: this Jira Epic is NOT the file's Epic. Permanent; `confirm` must be exactly true."""
+    body = request.get_json(silent=True)
+    with epic_session(body) as (file, flow, _):
+        epic = pick_epic(file, body)
+        result = reconcile.decline(flow, file, epic.canonical, _issue_key(body), body.get("confirm"))
+        return jsonify(ok=True, result=asdict(result))
 
 
 @app.get("/fields")

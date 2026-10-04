@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
 from adf import adf_to_text, comparable
-from store import SnapshotRecord, Store, canonical_json, value_hash
+from store import BASELINE_EVENTS, SnapshotRecord, Store, canonical_json, value_hash
 
 SYSTEM_FIELDS = ("summary", "description", "parent")
 
@@ -124,8 +124,13 @@ def record(store: Store, issue: Mapping[str, Any], custom_field_ids: Mapping[str
 
 def check(store: Store, issue: Mapping[str, Any], custom_field_ids: Mapping[str, str] | Iterable[str],
           only: Iterable[str] | None = None) -> Comparison:
-    """Compare Jira's current answer with the latest snapshot of that issue. Records nothing."""
-    return compare(store.latest_snapshot(issue["id"]), managed_values(issue, custom_field_ids), only)
+    """Compare Jira's current answer with what we last wrote to that issue. Records nothing.
+
+    The baseline is the latest `created` or `updated` snapshot, never an `observed` one: an observed
+    snapshot is a person's edit, and comparing against it would let the next write overwrite that edit.
+    """
+    baseline = store.latest_snapshot(issue["id"], events=BASELINE_EVENTS)
+    return compare(baseline, managed_values(issue, custom_field_ids), only)
 
 
 @dataclass(frozen=True)
@@ -149,4 +154,9 @@ def guard(store: Store, issue: Mapping[str, Any], custom_field_ids: Mapping[str,
     comparison = check(store, issue, custom_field_ids, only)
     if not comparison.drifted:
         return Guard(comparison, None)
+    # Already on record? If the latest snapshot is an observation that matches Jira exactly, asking again
+    # (a retry) must not add the same observation twice.
+    latest = store.latest_snapshot(issue["id"])
+    if latest is not None and latest.event == "observed" and not compare(latest, managed_values(issue, custom_field_ids)).drifted:
+        return Guard(comparison, latest)
     return Guard(comparison, record(store, issue, custom_field_ids, "observed"))

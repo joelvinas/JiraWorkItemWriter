@@ -240,7 +240,27 @@ Built: `fieldmap.py` (`FieldSpec`, `fields_for`, `builtin_specs`), a rewritten `
 
 **Done when:** `build_payload` takes an issue type and a field-ID mapping, and the RTFD tests pass with the fixture.
 
-## Phase 9: Epic create flow
+## Phase 9: Epic create flow (done)
+
+Built: `epic_flow.py` (the engine, no Flask), the **Epics** page (`/epics`, `templates/epics.html`, `static/epics.js`), four endpoints (`/api/epics/list`, `prepare`, `create`, `update`), a stateful fake Jira that holds issues (`tests/fake_site.py`), and tests: `tests/test_epic_flow.py` (65), `tests/test_app_epics.py` (41), 5 more in `tests/test_snapshots.py`.
+
+**How an Epic is created** (`EpicFlow.create`):
+1. The **live field check** is the gate: only this issue type's fields count (a Story-only problem does not stop Epics), and Jira's "also required on create" fields block with their names. It is run again at create time, not trusted from the preview.
+2. The Epic's text is rendered from the file with every key already known; a mention of an Epic that does not exist yet stays as the proposed key and is recorded as a pending reference.
+3. **Duplicate check:** the project's Epics are fetched and compared by exact summary (JQL cannot test a summary for equality, and the Epics are few). A match that is not registered here stops the create. The operator can insist (`allow_duplicate` must be literally `true`). A deleted database therefore cannot silently produce a second copy.
+4. One `POST /rest/api/3/issue` (issue type by the **id** the field check resolved). It is never retried; after an ambiguous answer (a 5xx, or no answer) the next attempt's duplicate check finds the Epic if Jira did make it (tested with a lost answer).
+5. The key is registered and Jira's own read-back is recorded as the `created` snapshot (if that read fails, the Epic is still created and later updates to it ask before writing).
+6. **Earlier Epics that were waiting are updated:** their text is re-rendered from the original, only the fields whose value changed are `PUT` (a key swap writes the description and nothing else), after the overwrite guard looks at just those fields. A person's edit to one of them blocks that update, shows *last written / in Jira now / ours*, records an `observed` snapshot, and leaves the reference pending. A retry is blocked again. "Overwrite with ours" (`force`, per Epic, with a confirmation) replaces it and keeps the edit in the history. A person editing a different field, or commenting, never blocks.
+
+**Decisions that differ from the plan above**
+- **A new Epics page, not a level selector on Upload.** The Upload page is still the Story edit flow; a selector with one working option would be pointless. The Epic/Story selector arrives with Story create in Phase 11.
+- **The request is shown read-only, not editable.** The snapshot and key logic depend on what is sent being what was built; an edited body would break that.
+- **Adopting an existing Epic is not built.** A duplicate stops the create and shows the existing Epic, but registering it as "ours" needs a design decision first: after adoption a fix-up would rewrite its text from the file, which could overwrite content that predates the app. See the open question in the summary of this phase.
+- **Found while building:** the baseline for the guard must be our last write (`created`/`updated`), never an `observed` snapshot, or a retry waves a person's edit through. Fixed in `snapshots.py` and `store.py` (ADR decision 12 updated), with tests.
+
+**Live (TRASH, a throwaway database so the test Epics are not registered in the real one):** three Epics that mention each other were created in order. Creating Epic 2 rewrote only Epic 1's description (its mention of Epic 2 became `TRASH-19`). After a person rewrote Epic 1's description and commented in Jira, creating Epic 3 updated Epic 2 but **blocked** Epic 1, showing the three texts and leaving the person's text in Jira; a retry was blocked again; forcing it wrote ours and emptied the waiting list. With the database deleted, creating Epic 1 again stopped with the duplicate `TRASH-18`.
+
+*Original design notes follow.*
 
 Routes and UI.
 - Level selector (Epic or Story) at the top. Epic level: upload `epics.yaml` or a bare block; review one Epic at a time in a dropdown with status (not pushed, pushed as TRASH-n, text pending).
@@ -256,6 +276,21 @@ Routes and UI.
 **Tests:** forward references stay pending then resolve; earlier Epic updated once; duplicate detected; guard blocks overwrite after a manual edit; a 5xx on create is not retried.
 **Live check:** push two Epics in TRASH where the second is cited by the first; confirm the first Epic's text gets the second's real key.
 **Done when:** that live check passes.
+
+## Phase 9b: Adopting Epics Jira already has (done, offline tests; live check pending)
+
+For when the database is lost (or the Epics were made some other way) and Jira already holds Epics from the file. Nothing in this phase writes to Jira.
+
+- **Comparison.** Candidates are found by summary (or an exported Epic's `jira_key`, or a person's choice). Each field is classified `same`, `formatting only`, `references only` (differs only by proposed key vs real key) or `different`. An Epic is a **match** when no field is `different`.
+- **Adoption.** A match is recorded without writing: the issue is registered and an `adopted` snapshot of what Jira holds now becomes the baseline. Formatting-only differences count as a match; the database takes Jira's current values (a person probably fixed the formatting).
+- **Differences are a person's decision**, with ours-against-Jira shown for the differing fields, the matching fields available to expand, and who changed what and when (from the changelog, managed fields only): **Merge** (use the issue; differing fields are never overwritten later), **Create new** (existing duplicate prompt), **Not now**, or **Never match**.
+- **Never match** asks for a separate, strongly worded confirmation and the API only accepts `confirm: true`; there is no undo. Removing the Epic from the file is the easier, safer way to stop seeing it.
+- **Field policies** (`formatting`, `diverged`) keep later key swaps from undoing a person's version: formatting-only fields are re-rendered from Jira's own text, diverged fields are left out, and the result says what was left alone.
+- Mentions of Epics that are not registered yet are queued as pending references, so they are fixed up when those Epics exist.
+- Schema: `adopted_field` and `declined_match` tables added; still schema version 1, since no real database exists yet.
+
+**Tests:** `tests/test_reconcile.py` (engine, including the full recovery scenario) and `AdoptingExistingEpics` in `tests/test_app_epics.py` (routes: GET-only reconcile, adopt writes nothing, validation, exact `confirm`, no secrets).
+**Live check (to do):** throwaway database against TRASH, adopt existing Epics, confirm no write calls.
 
 ## Phase 10: Epic export
 

@@ -29,7 +29,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
 
 SCHEMA_VERSION = 1
-EVENTS = ("created", "updated", "observed")
+EVENTS = ("created", "updated", "observed", "adopted")
+# The baselines are what we wrote ("created", "updated") or accepted as our starting point ("adopted").
+# "observed" is what a person did, and must never become the thing a later write is compared with.
+BASELINE_EVENTS = ("created", "updated", "adopted")
+POLICIES = ("formatting", "diverged")
 LINK_STATUSES = ("pending", "created", "failed")
 
 SCHEMA = """
@@ -68,7 +72,7 @@ CREATE TABLE snapshot (
     issue_id    TEXT NOT NULL,
     issue_key   TEXT NOT NULL,
     entry_date  TEXT NOT NULL,
-    event       TEXT NOT NULL CHECK (event IN ('created', 'updated', 'observed')),
+    event       TEXT NOT NULL CHECK (event IN ('created', 'updated', 'observed', 'adopted')),
     UNIQUE (issue_id, entry_date)
 );
 CREATE TABLE snapshot_field (
@@ -77,6 +81,20 @@ CREATE TABLE snapshot_field (
     field_value TEXT NOT NULL,
     value_hash  TEXT NOT NULL,
     PRIMARY KEY (uid, field_id)
+);
+CREATE TABLE adopted_field (
+    issue_id    TEXT NOT NULL,
+    field_id    TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('formatting', 'diverged')),
+    noted_at    TEXT NOT NULL,
+    PRIMARY KEY (issue_id, field_id)
+);
+CREATE TABLE declined_match (
+    canonical   TEXT NOT NULL,
+    issue_id    TEXT NOT NULL,
+    issue_key   TEXT NOT NULL,
+    noted_at    TEXT NOT NULL,
+    PRIMARY KEY (canonical, issue_id)
 );
 """
 
@@ -262,6 +280,32 @@ class Ops:
             sql, args = sql + " WHERE status = ?", (status,)
         return [dict(r) for r in self._c.execute(sql + " ORDER BY id", args)]
 
+    # ---- how an adopted issue differs from the file (so later updates know what to leave alone)
+    def set_field_policy(self, issue_id: str | int, field_id: str, kind: str) -> None:
+        """`formatting`: a person's formatting stays, key swaps are applied to Jira's own text.
+        `diverged`: a person's different value stays; the field is never written."""
+        if kind not in POLICIES:
+            raise StoreError(f"Unknown field policy {kind!r}; use one of {', '.join(POLICIES)}.")
+        self._c.execute("INSERT OR REPLACE INTO adopted_field (issue_id, field_id, kind, noted_at) VALUES (?, ?, ?, ?)",
+                        (str(issue_id), field_id, kind, self._now()))
+
+    def field_policies(self, issue_id: str | int) -> dict[str, str]:
+        return {r["field_id"]: r["kind"] for r in self._c.execute(
+            "SELECT field_id, kind FROM adopted_field WHERE issue_id = ?", (str(issue_id),))}
+
+    def clear_field_policy(self, issue_id: str | int, field_id: str) -> None:
+        self._c.execute("DELETE FROM adopted_field WHERE issue_id = ? AND field_id = ?", (str(issue_id), field_id))
+
+    # ---- "never match this one": an Epic in the file is not the Jira issue that looks like it
+    def decline_match(self, canonical: str, issue_id: str | int, issue_key: str) -> bool:
+        """True if newly recorded. There is deliberately no undo operation: ask the person first."""
+        cur = self._c.execute("INSERT OR IGNORE INTO declined_match (canonical, issue_id, issue_key, noted_at) VALUES (?, ?, ?, ?)",
+                              (canonical, str(issue_id), issue_key, self._now()))
+        return cur.rowcount == 1
+
+    def declined_issue_ids(self, canonical: str) -> set[str]:
+        return {r["issue_id"] for r in self._c.execute("SELECT issue_id FROM declined_match WHERE canonical = ?", (canonical,))}
+
     # ---- snapshots
     def record_snapshot(self, issue_id: str | int, issue_key: str, event: str, fields: Mapping[str, Any]) -> SnapshotRecord:
         """Record what Jira holds for the managed fields of one issue. Never replaces an earlier snapshot.
@@ -296,10 +340,18 @@ class Ops:
     def snapshot(self, uid: str) -> SnapshotRecord | None:
         return self._snapshot(self._c.execute("SELECT * FROM snapshot WHERE uid = ?", (uid,)).fetchone())
 
-    def latest_snapshot(self, issue_id: str | int) -> SnapshotRecord | None:
-        """The baseline: the most recent snapshot of this issue, whatever its event."""
-        return self._snapshot(self._c.execute(
-            "SELECT * FROM snapshot WHERE issue_id = ? ORDER BY entry_date DESC LIMIT 1", (str(issue_id),)).fetchone())
+    def latest_snapshot(self, issue_id: str | int, events: tuple[str, ...] | None = None) -> SnapshotRecord | None:
+        """The most recent snapshot of this issue, of any event, or only of the given events.
+
+        The baseline for detecting a person's edits is the latest snapshot of our own writes,
+        `latest_snapshot(id, events=BASELINE_EVENTS)`: an `observed` snapshot records what a person
+        did, and must never become the thing a later write is compared with.
+        """
+        sql, args = "SELECT * FROM snapshot WHERE issue_id = ?", [str(issue_id)]
+        if events:
+            sql += f" AND event IN ({', '.join('?' * len(events))})"
+            args += list(events)
+        return self._snapshot(self._c.execute(sql + " ORDER BY entry_date DESC LIMIT 1", args).fetchone())
 
     def snapshot_history(self, issue_id: str | int) -> list[SnapshotRecord]:
         """Every snapshot of this issue, oldest first."""
