@@ -51,14 +51,23 @@ def show(value: Any, limit: int = SHOW_CHARS) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def label_for(canonical: str, file: EpicFile | None = None) -> str:
-    """How to show a proposed key: as the file wrote it when the file has that Epic, else in the current format."""
+def items_of(file) -> list:
+    """The issues in a loaded file: the Epics of an Epic file, or the Stories of a set of story files."""
+    return file.stories if hasattr(file, "stories") else file.epics
+
+
+def label_for(canonical: str, file=None) -> str:
+    """How to show a proposed key: as the file wrote it when the file has that issue, else in the current format."""
     if file:
-        for epic in file.epics:
-            if epic.canonical == canonical:
-                return epic.proposed
+        for item in items_of(file):
+            if item.canonical == canonical:
+                return item.proposed
     kind, *numbers = canonical.split(":")
-    return f"@@Epic-{int(numbers[0]):02d}@@" if kind == "epic" else canonical
+    if kind == "epic":
+        return f"@@Epic-{int(numbers[0]):02d}@@"
+    if kind == "story":
+        return f"@@Story-{int(numbers[0]):02d}-{int(numbers[1]):02d}@@"
+    return canonical
 
 
 def jql_quote(value: str) -> str:
@@ -66,10 +75,12 @@ def jql_quote(value: str) -> str:
     return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def find_issues(client: JiraClient, project: str, issue_type_id: str) -> list[dict]:
-    """Every issue of one type in a project, as {key, id, summary}. (JQL cannot test a summary for equality,
-    so we fetch the project's Epics, which are few, and compare exactly.)"""
+def find_issues(client: JiraClient, project: str, issue_type_id: str, parent: str | None = None) -> list[dict]:
+    """Every issue of one type in a project (under one parent, when given), as {key, id, summary}. (JQL cannot test
+    a summary for equality, so we fetch the few candidates and compare exactly.)"""
     jql = f"project = {jql_quote(project)} AND issuetype = {issue_type_id}"
+    if parent:
+        jql += f" AND parent = {jql_quote(parent)}"
     found: list[dict] = []
     token = None
     while True:
@@ -122,6 +133,12 @@ def check_gate(client: JiraClient, config: dict, project: str, issue_type: str =
     return Gate(not reasons, list(dict.fromkeys(reasons)), result)
 
 
+def gone_message(label: str, jira_key: str) -> str:
+    """What to say when a registered issue is not in Jira any more. A 404 can also mean the account cannot see it."""
+    return (f"{label} is registered here as {jira_key}, but Jira no longer has {jira_key} (not found, or not visible to the "
+            "writer account). Nothing was retried or recreated. If it was deleted on purpose, you can forget this mapping.")
+
+
 # --------------------------------------------------------------------------- results
 @dataclass
 class Prepared:
@@ -136,6 +153,7 @@ class Prepared:
     pending: list[str] = field(default_factory=list)  # canonical keys mentioned that have no issue yet
     duplicates: list[dict] = field(default_factory=list)  # existing Epics with the same summary, not registered here
     fixups: list[dict] = field(default_factory=list)  # earlier Epics that will be updated once this one exists
+    links: list[str] = field(default_factory=list)  # Stories only: the links this Story queues, in plain words
 
 
 @dataclass
@@ -143,7 +161,7 @@ class Fixup:
     source: str  # canonical key of the Epic whose text was waiting
     label: str
     jira_key: str | None
-    status: str  # updated, blocked, no_baseline, nothing, not_in_file or failed
+    status: str  # updated, blocked, no_baseline, nothing, not_in_file, gone or failed
     fields: list[str] = field(default_factory=list)  # names of the fields written
     changes: list[dict] = field(default_factory=list)  # for blocked: what a person changed, and what we would write
     message: str = ""
@@ -290,7 +308,7 @@ class EpicFlow:
     def _fixup(self, source: str, file: EpicFile, force: bool) -> Fixup:
         rec = self.store.issue(source)
         label = label_for(source, file)
-        epic = next((e for e in file.epics if e.canonical == source), None)
+        epic = next((e for e in items_of(file) if e.canonical == source), None)
         if rec is None or epic is None:
             return Fixup(source, label, rec.jira_key if rec else None, "not_in_file",
                          message=f"{label} is waiting for an update, but its text is not in this file. Load the file that has it.")
@@ -312,7 +330,7 @@ class EpicFlow:
             try:
                 issue = self._read_issue(rec.jira_key)
             except (JiraError, requests.RequestException) as exc:
-                return Fixup(source, label, rec.jira_key, "failed", message=f"Could not read {rec.jira_key} from Jira ({exc.__class__.__name__}).")
+                return self._read_failed(source, label, rec, exc)
             current = snapshots.managed_values(issue, self.custom_ids)
             key_map = self.store.key_map()
             for field_id in [f for f in new_fields if policies.get(f) == "formatting"]:
@@ -332,7 +350,7 @@ class EpicFlow:
             issue = issue or self._read_issue(rec.jira_key)
             guard = snapshots.guard(self.store, issue, self.custom_ids, only=list(to_write))
         except (JiraError, requests.RequestException) as exc:
-            return Fixup(source, label, rec.jira_key, "failed", message=f"Could not read {rec.jira_key} from Jira ({exc.__class__.__name__}).")
+            return self._read_failed(source, label, rec, exc)
 
         if baseline is None and not force:
             return Fixup(source, label, rec.jira_key, "no_baseline",
@@ -345,6 +363,8 @@ class EpicFlow:
         try:
             self.client.put(f"/issue/{rec.jira_key}", {"fields": to_write})
         except JiraError as exc:
+            if exc.status == 404:
+                return self._gone(source, label, rec)
             return Fixup(source, label, rec.jira_key, "failed", message=f"Jira answered {exc.status}: {exc.detail}")
         except requests.RequestException as exc:
             return Fixup(source, label, rec.jira_key, "failed", message=f"Could not get an answer from Jira ({exc.__class__.__name__}).")
@@ -356,6 +376,20 @@ class EpicFlow:
         self._resolve(source)
         return Fixup(source, label, rec.jira_key, "updated", fields=[self.field_names.get(f, f) for f in to_write],
                      message="Updated." + warning + note)
+
+    def _read_failed(self, source: str, label: str, rec, exc: Exception) -> Fixup:
+        if isinstance(exc, JiraError) and exc.status == 404:
+            return self._gone(source, label, rec)
+        return Fixup(source, label, rec.jira_key, "failed", message=f"Could not read {rec.jira_key} from Jira ({exc.__class__.__name__}).")
+
+    @staticmethod
+    def _gone(source: str, label: str, rec) -> Fixup:
+        """A registered issue that Jira no longer has. Never retried and never recreated; a person decides."""
+        return Fixup(source, label, rec.jira_key, "gone", message=gone_message(label, rec.jira_key))
+
+    def forget(self, canonical: str) -> dict:
+        """Forget the mapping of an issue that was deleted in Jira (this database only; Jira is not touched)."""
+        return self.store.unregister_issue(canonical)
 
     def _resolve(self, source: str) -> None:
         for target in self.store.pending_targets_of(source):

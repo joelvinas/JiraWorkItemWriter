@@ -213,6 +213,27 @@ class Ops:
     def issues(self) -> list[IssueRecord]:
         return [self._issue(r) for r in self._c.execute("SELECT * FROM issue_map ORDER BY created_at, canonical")]
 
+    def unregister_issue(self, canonical: str) -> dict:
+        """Forget that `canonical` was created (a person deleted it in Jira). Changes only this database.
+
+        Removes the issue_map row, so the proposed key is free again. Its snapshot history is kept (it is keyed by
+        Jira's issue id, which never comes back). References its own text was waiting on are dropped; text of other
+        issues that was already rewritten with its real key is queued again, so it is rewritten when the issue exists
+        again. Links that were still pending keep waiting; links already created are history and stay.
+        """
+        rec = self.issue(canonical)
+        if rec is None:
+            raise StoreError(f"{canonical} is not registered here, so there is nothing to forget.")
+        dropped = self._c.execute("DELETE FROM pending_ref WHERE source = ?", (canonical,)).rowcount
+        requeued = self._c.execute(
+            "UPDATE pending_ref SET status = 'pending', resolved_at = NULL WHERE target = ? AND status = 'resolved' "
+            "AND source IN (SELECT canonical FROM issue_map)", (canonical,)).rowcount
+        waiting = self._c.execute("SELECT COUNT(*) FROM pending_link WHERE status = 'pending' AND (inward = ? OR outward = ?)",
+                                  (canonical, canonical)).fetchone()[0]
+        self._c.execute("DELETE FROM issue_map WHERE canonical = ?", (canonical,))
+        return {"canonical": canonical, "jira_key": rec.jira_key, "jira_id": rec.jira_id, "dropped_references": dropped,
+                "requeued_references": requeued, "links_still_waiting": waiting}
+
     def key_map(self) -> dict[str, str]:
         """{canonical proposed key: real Jira key}, ready for keys.render()."""
         return {r["canonical"]: r["jira_key"] for r in self._c.execute("SELECT canonical, jira_key FROM issue_map")}

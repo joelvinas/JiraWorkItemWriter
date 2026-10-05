@@ -1,4 +1,4 @@
-"""Small local web app: create Epics in Jira from the Epics file, and edit stories from story YAML."""
+"""Small local web app: create Epics and Stories in Jira from the generated YAML files, and edit stories."""
 
 from __future__ import annotations
 
@@ -15,12 +15,12 @@ from flask import Flask, jsonify, render_template, request
 import export
 import reconcile
 import selfcheck
-from epic_flow import EpicFlow, check_gate
+from epic_flow import EpicFlow, check_gate, gone_message
 from field_discovery import discover, load_cache, passed_projects, team_checklist, write_cache
 from field_setup import apply as setup_apply
 from field_setup import plan as setup_plan
 from fieldmap import FieldMapError, fields_for
-from intake import parse_epics
+from intake import parse_epics, parse_story_set
 from jira_client import JiraClient, JiraError
 from jira_payload import (
     ISSUE_KEY_RE,
@@ -31,6 +31,7 @@ from jira_payload import (
 )
 from settings import Settings, SettingsError
 from store import Store, StoreError
+from story_flow import StoryFlow, check_story_gate, parent_key_of
 
 BASE_DIR = Path(__file__).resolve().parent
 # Credentials come from .env.writer (see settings.py). Tests replace this object.
@@ -132,11 +133,16 @@ def index():
         map_error = ""
     except StoryFileError as exc:
         map_error = str(exc)
+    try:
+        projects = list(settings.config().get("projects", {}))
+    except SettingsError:
+        projects = []
     return render_template(
         "index.html",
         site=settings.site(),
         writer_error=status["writer_error"],
         map_error=map_error,
+        projects=projects,
     )
 
 
@@ -193,6 +199,42 @@ def epic_session(body):
         yield file, EpicFlow(client, Store(settings.database_path), config, cache, fmap, project), config
     finally:
         client.close()
+
+
+@contextmanager
+def story_session(body):
+    """Everything a Stories request needs: the story files of one Epic (they travel with every request, like the Epics
+    file), the flow (writer client, database, field map) and the config."""
+    if not isinstance(body, dict):
+        raise ApiError("Send a JSON body.")
+    files = body.get("files")
+    if (not isinstance(files, list) or not files or len(files) > 200
+            or not all(isinstance(f, dict) and isinstance(f.get("text"), str) and f["text"].strip() for f in files)):
+        raise ApiError("Choose one or more story files first.")
+    config = settings.config()
+    project = str(body.get("project") or "")
+    if project not in config.get("projects", {}):
+        raise ApiError(f"config.json does not list the project {project!r}.")
+    sset = parse_story_set([(str(f.get("name") or f"file {n}")[:120], f["text"]) for n, f in enumerate(files, 1)])
+    cache = field_cache(project)
+    fmap = field_map()
+    client = JiraClient(settings.writer(), gateway=settings.gateway)
+    try:
+        yield sset, StoryFlow(client, Store(settings.database_path), config, cache, fmap, project), config
+    finally:
+        client.close()
+
+
+def pick_story(sset, body):
+    story = next((s for s in sset.stories if s.canonical == body.get("story")), None)
+    if story is None:
+        raise ApiError("That Story is not in these files.")
+    return story
+
+
+def gate_error(gate, what: str):
+    return ApiError(f"The writer cannot {what} yet: " + "; ".join(gate.reasons), 409, gate_reasons=gate.reasons,
+                    parent_gone=gate.parent_gone, parent_canonical=gate.parent_canonical)
 
 
 def pick_epic(file, body):
@@ -330,6 +372,116 @@ def epics_decline():
         epic = pick_epic(file, body)
         result = reconcile.decline(flow, file, epic.canonical, _issue_key(body), body.get("confirm"))
         return jsonify(ok=True, result=asdict(result))
+
+
+# ---------------------------------------------------------------------------------------------- Stories
+@app.post("/api/stories/list")
+@json_errors
+def stories_list():
+    """The Stories in the files with where each one stands, the links, and what is still waiting. Reads only our database."""
+    with story_session(request.get_json(silent=True)) as (sset, flow, _):
+        first = sset.stories[0]
+        parent_key, parent_canonical = parent_key_of(first, flow.store)
+        stories = [{"canonical": s.canonical, "proposed": s.proposed, "summary": s.summary, "warnings": s.warnings,
+                    "dependencies": len(s.dependencies), **flow.status_of(s, sset)} for s in sset.stories]
+        return jsonify(ok=True, stories=stories, warnings=sset.warnings,
+                       parent={"as_written": first.parent, "jira_key": parent_key, "canonical": parent_canonical},
+                       waiting=flow.waiting(sset), links=flow.link_report(sset))
+
+
+@app.post("/api/stories/prepare")
+@json_errors
+def stories_prepare():
+    """The preview for one Story: is the writer ready, and exactly what would be sent. Changes nothing."""
+    body = request.get_json(silent=True)
+    with story_session(body) as (sset, flow, config):
+        story = pick_story(sset, body)
+        gate = check_story_gate(flow.client, flow.store, config, flow.project, sset)
+        # While the live gate refuses there is no preview: no body, no "ready", and no duplicate search.
+        prep = flow.prepare(story, sset) if gate.ok else flow.refused(story, gate.reasons)
+        return jsonify(ok=True, gate={"ok": gate.ok, "reasons": gate.reasons, "parent": gate.parent, "parent_gone": gate.parent_gone,
+                                      "parent_canonical": gate.parent_canonical, "notes": gate.notes}, prep=asdict(prep))
+
+
+@app.post("/api/stories/preview-all")
+@json_errors
+def stories_preview_all():
+    """The exact request body of every Story that does not exist yet, for the confirmation of "Create all remaining". Changes nothing."""
+    with story_session(request.get_json(silent=True)) as (sset, flow, config):
+        gate = check_story_gate(flow.client, flow.store, config, flow.project, sset)
+        remaining = [s for s in sset.stories if flow.store.issue(s.canonical) is None]
+        previews = [{"story": s.canonical, "label": s.proposed, "prep": asdict(flow.prepare(s, sset))} for s in remaining] if gate.ok else []
+        return jsonify(ok=True, project=flow.project, count=len(remaining), previews=previews,
+                       gate={"ok": gate.ok, "reasons": gate.reasons, "parent": gate.parent, "parent_gone": gate.parent_gone,
+                             "parent_canonical": gate.parent_canonical, "notes": gate.notes})
+
+
+@app.post("/api/stories/create")
+@json_errors
+def stories_create():
+    """Create one Story under its Epic, then its links and the updates of earlier Stories. The gate runs first, live."""
+    body = request.get_json(silent=True)
+    with story_session(body) as (sset, flow, config):
+        story = pick_story(sset, body)
+        gate = check_story_gate(flow.client, flow.store, config, flow.project, sset)
+        if not gate.ok:
+            raise gate_error(gate, "create this Story")
+        result = flow.create(story, sset, allow_duplicate=body.get("allow_duplicate") is True)
+        return jsonify(ok=True, result=asdict(result), links=flow.link_report(sset))
+
+
+@app.post("/api/stories/create-all")
+@json_errors
+def stories_create_all():
+    """Create every Story that does not exist yet, in order, stopping at the first problem of any kind."""
+    body = request.get_json(silent=True)
+    with story_session(body) as (sset, flow, config):
+        gate = check_story_gate(flow.client, flow.store, config, flow.project, sset)
+        if not gate.ok:
+            raise gate_error(gate, "create these Stories")
+        batch = flow.create_all(sset)
+        return jsonify(ok=True, batch=asdict(batch), links=flow.link_report(sset), waiting=flow.waiting(sset))
+
+
+@app.post("/api/stories/links")
+@json_errors
+def stories_links():
+    """Create the queued links whose two Stories exist now. `retry_failed: true` is a person's choice to try failed ones again."""
+    body = request.get_json(silent=True)
+    with story_session(body) as (sset, flow, _):
+        made = flow.retry_failed_links() if body.get("retry_failed") is True else flow.make_links()
+        return jsonify(ok=True, made=[asdict(m) for m in made], links=flow.link_report(sset))
+
+
+@app.post("/api/stories/update")
+@json_errors
+def stories_update():
+    """Update Stories whose text is waiting for a key that exists now. `force` overwrites a person's edit; asked for per Story."""
+    body = request.get_json(silent=True)
+    with story_session(body) as (sset, flow, _):
+        sources = body.get("sources")
+        if sources is not None and not (isinstance(sources, list) and all(isinstance(s, str) for s in sources)):
+            raise ApiError("`sources` must be a list of Story keys.")
+        wanted = [s.canonical for s in sset.stories] if sources is None else sources
+        fixups = flow.update_references(sset, only_sources=wanted, force=body.get("force") is True)
+        return jsonify(ok=True, fixups=[asdict(f) for f in fixups], waiting=flow.waiting(sset))
+
+
+FORGET_RE = re.compile(r"^(epic:\d+|story:\d+:\d+)$")
+
+
+@app.post("/api/forget")
+@json_errors
+def forget_mapping():
+    """A person's decision: this issue was deleted in Jira, so stop treating it as created. Changes only this app's
+    database, never Jira; the snapshot history is kept. `confirm` must be exactly true."""
+    body = request.get_json(silent=True)
+    canonical = body.get("canonical") if isinstance(body, dict) else None
+    if not isinstance(canonical, str) or not FORGET_RE.match(canonical):
+        raise ApiError("`canonical` must be an Epic or Story key such as epic:3 or story:3:1.")
+    if body.get("confirm") is not True:
+        raise ApiError("Forgetting a mapping needs an explicit confirmation (`confirm: true`).")
+    return jsonify(ok=True, result=Store(settings.database_path).unregister_issue(canonical))
 
 
 @app.get("/fields")
@@ -537,6 +689,22 @@ def setup_apply_route():
     return jsonify(ok=True, results=out["results"], plan=out["plan"], writer_check=writer_check)
 
 
+def registered_issue(issue_key: str):
+    """The registry row for a Jira key, if this app created or adopted that issue (None otherwise, or when the database cannot be read)."""
+    try:
+        return Store(settings.database_path).issue_by_key(issue_key)
+    except Exception:  # noqa: BLE001 - the registry only adds information; Edit mode must work without it
+        return None
+
+
+def not_found_note(issue_key: str) -> str:
+    """What a 404 on an issue means to a person. Jira also answers 404 for an issue the account cannot see."""
+    rec = registered_issue(issue_key)
+    if rec:
+        return gone_message(rec.proposed, rec.jira_key)
+    return f"{issue_key} was not found, or is not visible to the writer account."
+
+
 @app.post("/api/generate")
 def generate():
     body = request.get_json(silent=True) or {}
@@ -547,6 +715,16 @@ def generate():
     issue_key = str(body.get("issue_key", "")).strip().upper()
     if not ISSUE_KEY_RE.match(issue_key):
         return jsonify(ok=False, error="Enter an issue key such as RTFD-12."), 400
+    rec = registered_issue(issue_key)
+    if rec:  # an issue this app made: ask Jira (a read) whether it is still there before building an edit for it
+        try:
+            with JiraClient(settings.writer(), gateway=settings.gateway) as client:
+                client.get(f"/issue/{issue_key}", fields="summary")
+        except JiraError as exc:
+            if exc.status == 404:
+                return jsonify(ok=False, error=gone_message(rec.proposed, rec.jira_key), registered_gone=True, canonical=rec.canonical), 409
+        except (SettingsError, requests.RequestException):
+            pass  # the preview still works; the send reports what Jira says
     try:
         fmap = field_map()
         specs = specs_for(issue_key, STORY_ISSUE_TYPE)
@@ -556,8 +734,6 @@ def generate():
             specs,
             fmap,
             issue_key=issue_key,
-            placeholder=str(body.get("placeholder", "")),
-            include_links=bool(body.get("include_links", True)),
         )
     except StoryFileError as exc:
         return jsonify(ok=False, error=str(exc)), 400
@@ -569,7 +745,7 @@ def generate():
         payload=result["payload"],
         fields=result["fields"],
         warnings=result["warnings"],
-        placeholder=result["placeholder"],
+        dependencies_ignored=result["dependencies_ignored"],
     )
 
 
@@ -612,6 +788,7 @@ def send():
         status=resp.status_code,
         reason=resp.reason,
         detail=detail,
+        note=not_found_note(issue_key) if resp.status_code == 404 else None,
         browse_url=f"{site}/browse/{issue_key}" if site else None,
     )
 

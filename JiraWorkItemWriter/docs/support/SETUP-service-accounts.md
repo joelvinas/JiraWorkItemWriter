@@ -5,7 +5,7 @@ This guide walks you through creating the two Atlassian **service accounts** the
 | Account | Purpose | Credentials file | Used by |
 |---|---|---|---|
 | **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | The **Setup** page only |
-| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Epics**, **Upload**, **Field check** and team-managed checklist (on **Setup**) pages |
+| **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Epics**, **Stories**, **Field check** and team-managed checklist (on **Setup**) pages |
 
 Two accounts keep the powerful credential separate from the everyday one. The admin account is switched on only for setup and management. If the writer's token ever leaks, it can create issues but cannot change your site's configuration.
 

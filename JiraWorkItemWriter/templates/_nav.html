@@ -1,5 +1,5 @@
 {#- Shared navigation. Include with: {% with page="fields" %}{% include "_nav.html" %}{% endwith %} -#}
-{% set links = [("epics", "/epics", "Epics"), ("upload", "/", "Upload"), ("fields", "/fields", "Field check"), ("setup", "/setup", "Setup"),
+{% set links = [("epics", "/epics", "Epics"), ("stories", "/", "Stories"), ("fields", "/fields", "Field check"), ("setup", "/setup", "Setup"),
                 ("selfcheck", "/selfcheck", "Self-check"), ("guide", "/help/setup", "Setup guide")] %}
 <p class="nav">
   {%- for key, href, label in links -%}

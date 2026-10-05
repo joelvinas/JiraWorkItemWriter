@@ -357,3 +357,37 @@ def check_story_set(stories: list[Story]) -> list[str]:
                     warnings.append(f"{story.label} depends on {end.text}, which is not among these files; "
                                     "that link will wait until the story exists")
     return warnings
+
+
+@dataclass
+class StorySet:
+    """The story files of one Epic, read together."""
+    stories: list[Story]
+    warnings: list[str] = field(default_factory=list)  # about the set; each Story also has its own
+
+    @property
+    def parent_id(self) -> str:
+        return self.stories[0].parent_id
+
+    def all_warnings(self) -> list[str]:
+        out = list(self.warnings)
+        for story in self.stories:
+            out += [f"{story.label}: {w}" for w in story.warnings]
+        return out
+
+
+def parse_story_set(files: list[tuple[str, str]]) -> StorySet:
+    """Read one or many story files (name, text) as the set for one Epic. Raises IntakeError listing every problem,
+    with the file name beside each."""
+    if not files:
+        raise IntakeError("Choose one or more story files.")
+    stories: list[Story] = []
+    problems: list[str] = []
+    for name, text in files:
+        try:
+            stories.append(parse_story_file(text))
+        except StoryFileError as exc:
+            problems.append(f"{name}: " + " ".join(str(exc).split()))
+    if problems:
+        raise _problems("These story files have problems", problems)
+    return StorySet(stories, check_story_set(stories))

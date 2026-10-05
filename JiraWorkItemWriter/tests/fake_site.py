@@ -7,6 +7,11 @@ so the same fake serves both the writer (never admin) and the interim admin (adm
 
 Model (like TRASH): project TRASH (id 10003); issue types Epic (10000), Story (10017) and Bug (10018);
 Epic uses screen 21 and Story and Bug share screen 19. The two screens use one tab each.
+
+With `team_project=True` (and the fields added by complete_site) there is also DROP, a team-managed project
+(id 10037, style next-gen): its own issue type ids (Epic 10052, Story 10053), no screens, and a layout per issue type
+that decides what create metadata lists. Both projects share one set of site-wide custom fields, as on the real site.
+Stories can be created with `parent`; links go through POST /issueLink; `delete_issue` is what a person does in Jira.
 """
 
 from __future__ import annotations
@@ -25,8 +30,23 @@ SYSTEM = [("summary", "Summary"), ("issuetype", "Issue Type"), ("project", "Proj
 
 
 class JiraSite:
-    def __init__(self, auto_context=True, admin_enabled=True, list_hides_new_fields=False):
+    def __init__(self, auto_context=True, admin_enabled=True, list_hides_new_fields=False, team_project=False):
         self.fake = FakeJira()
+        self.team_project = team_project
+        self.next_drop = 1
+        self.drop_types = [{"id": "10051", "name": "Subtask", "hierarchyLevel": -1}, {"id": "10052", "name": "Epic", "hierarchyLevel": 1},
+                           {"id": "10053", "name": "Story", "hierarchyLevel": 0}]
+        self.drop_layout: dict[str, set] = {"10052": set(), "10053": set()}  # issue type id -> custom field ids on its layout
+        self.links: list[dict] = []  # {"type", "inward", "outward"}
+        self.link_types = [{"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
+                           {"name": "Cloners", "inward": "is cloned by", "outward": "clones"},
+                           {"name": "Duplicate", "inward": "is duplicated by", "outward": "duplicates"},
+                           {"name": "Relates", "inward": "relates to", "outward": "relates to"}]
+        self.fail_next_link: tuple | None = None  # (status, body) for the next POST /issueLink
+        self.fail_search: tuple | None = None  # (status, body) for every search
+        self.reject_parent: tuple | None = None  # (status, body): Jira refuses a create that sets `parent`
+        self.omit_hierarchy_level = False  # issue reads leave out hierarchyLevel
+        self.parent_unavailable = False  # Story create metadata does not offer `parent`
         self.auto_context = auto_context
         self.admin_enabled = admin_enabled  # is the admin account in the administrators group right now?
         # What was seen on TRASH: GET /field does not list a new custom field until it is on a screen,
@@ -43,7 +63,8 @@ class JiraSite:
         self.extra_required: dict[str, list[str]] = {}  # issue type id -> extra fields Jira requires on create
         self.fields = [{"id": fid, "name": name, "custom": False} for fid, name in SYSTEM]
         self.contexts: dict[str, list[dict]] = {}
-        self.types = [{"id": "10000", "name": "Epic"}, {"id": "10017", "name": "Story"}, {"id": "10018", "name": "Bug"}]
+        self.types = [{"id": "10000", "name": "Epic", "hierarchyLevel": 1}, {"id": "10017", "name": "Story", "hierarchyLevel": 0},
+                      {"id": "10018", "name": "Bug", "hierarchyLevel": 0}]
         self.screens = {
             21: {"name": "TRASH: Epic Screen", "tabs": [{"id": 24, "name": "Field Tab"}], "fields": {"summary"}},
             19: {"name": "TRASH: Story Screen", "tabs": [{"id": 22, "name": "Field Tab"}], "fields": {"summary"}},
@@ -71,6 +92,30 @@ class JiraSite:
     def field_id(self, name):
         return next(f["id"] for f in self.fields if f["name"] == name)
 
+    EPIC_FIELDS = ("Phase", "Document Section Reference", "Relative Complexity Note")
+    STORY_FIELDS = ("Acceptance Criteria", "Implementation Prompt", "Technical & Architectural Guardrails",
+                    "Unit & Integration Test Specifications")
+
+    def put_on_layouts(self):
+        """Add the configured fields to DROP's Epic and Story layouts, as a person does in the layout editor."""
+        self.drop_layout["10052"] = {self.field_id(n) for n in self.EPIC_FIELDS}
+        self.drop_layout["10053"] = {self.field_id(n) for n in self.STORY_FIELDS}
+        return self
+
+    def all_types(self):
+        return self.types + (self.drop_types if self.team_project else [])
+
+    def type_of(self, type_id):
+        return next((t for t in self.all_types() if t["id"] == str(type_id)), None)
+
+    def delete_issue(self, key: str):
+        """What a person does in Jira: no prompt, and the children of a deleted Epic simply lose their parent."""
+        self.issues.pop(key)
+        for issue in self.issues.values():
+            if (issue["fields"].get("parent") or {}).get("key") == key:
+                issue["fields"].pop("parent")
+        self.links = [link for link in self.links if key not in (link["inward"], link["outward"])]
+
     # ------------------------------------------------------------------ who is calling
     @staticmethod
     def _caller(rec):
@@ -92,13 +137,23 @@ class JiraSite:
                 return True
         return False
 
-    def _createmeta(self, tid):
+    def _createmeta(self, tid, project="TRASH"):
+        if project == "DROP":
+            items = [{"fieldId": fid, "name": name, "required": True} for fid, name in SYSTEM]
+            types = {f["id"]: f for f in self.fields if f["custom"]}
+            for fid in sorted(self.drop_layout.get(tid, ())):
+                items.append({"fieldId": fid, "name": types[fid]["name"], "required": False, "schema": {"type": "string", "custom": types[fid]["schema"]["custom"]}})
+            if tid == "10053" and not self.parent_unavailable:
+                items.append({"fieldId": "parent", "name": "Parent", "required": False, "schema": {"type": "issuelink", "system": "parent"}})
+            items.append({"fieldId": "issuelinks", "name": "Linked Issues", "required": False})
+            items += [{"fieldId": fid, "name": fid, "required": True} for fid in self.extra_required.get(tid, [])]
+            return {"fields": items, "total": len(items)}
         items = [{"fieldId": fid, "name": name, "required": True} for fid, name in SYSTEM[:3]]
         screen = self.screens[self.type_screen[tid]]["fields"]
         for f in self.fields:
             if f["custom"] and f["id"] in screen and self._covers(f["id"], tid):
                 items.append({"fieldId": f["id"], "name": f["name"], "required": False})
-        if tid == "10017":
+        if tid == "10017" and not self.parent_unavailable:
             items.append({"fieldId": "parent", "name": "Parent", "required": False})
         items += [{"fieldId": fid, "name": fid, "required": True} for fid in self.extra_required.get(tid, [])]
         return {"fields": items, "total": len(items)}
@@ -131,13 +186,20 @@ class JiraSite:
                 who = self._who(rec)
                 return 200, {"displayName": who["displayName"], "accountId": who["accountId"], "accountType": "app"}
             if path == "project/search":
-                return 200, {"values": [{"key": "TRASH"}], "total": 1}
+                keys = [{"key": "TRASH"}] + ([{"key": "DROP"}] if self.team_project else [])
+                return 200, {"values": keys, "total": len(keys)}
             if path == "project/TRASH":
                 return 200, {"id": "10003", "key": "TRASH", "style": "classic"}
+            if path == "project/DROP" and self.team_project:
+                return 200, {"id": "10037", "key": "DROP", "style": "next-gen", "simplified": True}
             if path == "issuetype/project":
                 return 200, self.types
             if mt := m(r"issue/createmeta/TRASH/issuetypes/(\d+)", path):
                 return 200, self._createmeta(mt.group(1))
+            if self.team_project and path == "issue/createmeta/DROP/issuetypes":
+                return 200, {"issueTypes": self.drop_types, "total": len(self.drop_types)}
+            if self.team_project and (mt := m(r"issue/createmeta/DROP/issuetypes/(\d+)", path)):
+                return 200, self._createmeta(mt.group(1), "DROP")
             # ---- admin only below
             admin_only = path.startswith(("field/customfield", "field/search", "issuetypescreenscheme", "screenscheme", "screens"))
             if admin_only and not admin:
@@ -194,9 +256,9 @@ class JiraSite:
         return 404, {"errorMessages": [f"fake site: no route for {method} {rest}"]}
 
     # ------------------------------------------------------------------ issues
-    def _field_problems(self, fields: dict, issue_type_id: str) -> dict:
+    def _field_problems(self, fields: dict, issue_type_id: str, project: str = "TRASH") -> dict:
         """What real Jira would say is wrong with these fields, as {field: message}."""
-        allowed = {f["fieldId"] for f in self._createmeta(issue_type_id)["fields"]} | {"summary", "description", "project", "issuetype"}
+        allowed = {f["fieldId"] for f in self._createmeta(issue_type_id, project)["fields"]} | {"summary", "description", "project", "issuetype"}
         types = {f["id"]: f.get("schema", {}).get("custom", "") for f in self.fields if f["custom"]}
         problems = {}
         for name, value in fields.items():
@@ -207,7 +269,7 @@ class JiraSite:
                     problems[name] = "You must specify a summary of the issue."
                 elif len(value) > 255:
                     problems[name] = "Summary must be less than 255 characters."
-            elif name in ("project", "issuetype"):
+            elif name in ("project", "issuetype", "parent"):
                 continue
             elif name == "description" or types.get(name, "").endswith(":textarea"):
                 if value is not None and not (isinstance(value, dict) and value.get("type") == "doc" and value.get("version") == 1):
@@ -244,9 +306,28 @@ class JiraSite:
         fields.update({"comment": {"comments": list(issue["comments"]), "total": len(issue["comments"])},
                        "labels": list(issue["labels"]), "status": {"name": "To Do"}, "updated": issue["updated"],
                        "created": issue["created"], "creator": issue["creator"]})
+        itype = self.type_of(fields["issuetype"]["id"])
+        fields["issuetype"] = {"id": itype["id"], "name": itype["name"]}
+        if not self.omit_hierarchy_level:
+            fields["issuetype"]["hierarchyLevel"] = itype["hierarchyLevel"]
+        fields["issuelinks"] = self._links_of(issue["key"])
+        fields["project"] = {"key": issue["key"].split("-")[0]}
+        if fields.get("parent"):
+            parent = self.issues.get(fields["parent"]["key"])
+            fields["parent"] = {"key": fields["parent"]["key"], "id": parent["id"] if parent else None,
+                                "fields": {"summary": parent["fields"].get("summary") if parent else None}}
         if wanted:  # Jira returns a requested field as null when it has no value
             fields = {name: fields.get(name) for name in wanted}
         return {"id": issue["id"], "key": issue["key"], "fields": fields}
+
+    def _links_of(self, key):
+        out = []
+        for link in self.links:
+            if link["inward"] == key:
+                out.append({"type": {"name": link["type"]}, "outwardIssue": {"key": link["outward"]}})
+            elif link["outward"] == key:
+                out.append({"type": {"name": link["type"]}, "inwardIssue": {"key": link["inward"]}})
+        return out
 
     def _issue_route(self, rec, method, path):
         m = re.fullmatch
@@ -258,21 +339,53 @@ class JiraSite:
                 return status, payload
             fields = body.get("fields", {})
             type_id = str((fields.get("issuetype") or {}).get("id", ""))
-            if (fields.get("project") or {}).get("key") != "TRASH":
+            project = (fields.get("project") or {}).get("key")
+            if project not in ("TRASH",) + (("DROP",) if self.team_project else ()):
                 return 400, {"errorMessages": [], "errors": {"project": "Project is required."}}
-            if type_id not in {t["id"] for t in self.types}:
+            types = self.drop_types if project == "DROP" else self.types
+            if type_id not in {t["id"] for t in types}:
                 return 400, {"errorMessages": [], "errors": {"issuetype": "Issue type is required."}}
-            problems = self._field_problems(fields, type_id)
+            problems = self._field_problems(fields, type_id, project)
             if problems:
                 return 400, {"errorMessages": [], "errors": problems}
-            n, self.next_issue = self.next_issue, self.next_issue + 1
+            if "parent" in fields:
+                if self.reject_parent:
+                    return self.reject_parent
+                parent = self.issues.get(((fields["parent"] or {}).get("key")))
+                if self.type_of(type_id)["hierarchyLevel"] != 0:
+                    return 400, {"errorMessages": [], "errors": {"parent": "Given parent work item does not belong to appropriate hierarchy."}}
+                if parent is None:
+                    return 400, {"errorMessages": [], "errors": {"parent": "Parent work item does not exist."}}
+                if self.type_of(parent["fields"]["issuetype"]["id"])["hierarchyLevel"] != 1:
+                    return 400, {"errorMessages": [], "errors": {"parent": "Given parent work item does not belong to appropriate hierarchy."}}
+            if project == "DROP":
+                n, self.next_drop = self.next_drop, self.next_drop + 1
+                made_id = str(20100 + n)
+            else:
+                n, self.next_issue = self.next_issue, self.next_issue + 1
+                made_id = str(10100 + n)
             made_at = self._tick()
-            issue = {"id": str(10100 + n), "key": f"TRASH-{n}", "fields": dict(fields), "comments": [], "labels": [], "version": 1,
+            issue = {"id": made_id, "key": f"{project}-{n}", "fields": dict(fields), "comments": [], "labels": [], "version": 1,
                      "created": made_at, "updated": made_at, "creator": self._who(rec), "changelog": []}
             issue["fields"]["issuetype"] = {"id": type_id}
             self.issues[issue["key"]] = issue
             return 201, {"id": issue["id"], "key": issue["key"], "self": f"https://example.invalid/{issue['key']}"}
-        if method == "GET" and (mt := m(r"issue/(TRASH-\d+)", path)):
+        if method == "GET" and path == "issueLinkType":
+            return 200, {"issueLinkTypes": self.link_types}
+        if method == "POST" and path == "issueLink":
+            if self.fail_next_link:
+                status, payload = self.fail_next_link
+                self.fail_next_link = None
+                return status, payload
+            kind = (body.get("type") or {}).get("name")
+            inward, outward = (body.get("inwardIssue") or {}).get("key"), (body.get("outwardIssue") or {}).get("key")
+            if kind not in {t["name"] for t in self.link_types}:
+                return 404, {"errorMessages": ["No issue link type with name '%s' found." % kind], "errors": {}}
+            if inward not in self.issues or outward not in self.issues:
+                return 404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."], "errors": {}}
+            self.links.append({"type": kind, "inward": inward, "outward": outward})
+            return 201, None
+        if method == "GET" and (mt := m(r"issue/([A-Z]+-\d+)", path)):
             if self.fail_issue_reads:
                 return 500, {"errorMessages": ["Internal error"]}
             issue = self.issues.get(mt.group(1))
@@ -280,7 +393,7 @@ class JiraSite:
                 return 404, {"errorMessages": ["Issue does not exist or you do not have permission to see it."], "errors": {}}
             wanted = rec["query"].get("fields")
             return 200, self._issue_view(issue, wanted.split(",") if isinstance(wanted, str) else None)
-        if method == "PUT" and (mt := m(r"issue/(TRASH-\d+)", path)):
+        if method == "PUT" and (mt := m(r"issue/([A-Z]+-\d+)", path)):
             issue = self.issues.get(mt.group(1))
             if issue is None:
                 return 404, {"errorMessages": ["Issue does not exist."], "errors": {}}
@@ -289,7 +402,7 @@ class JiraSite:
                 self.fail_next_put = None
                 return status, payload
             fields = body.get("fields", {})
-            problems = self._field_problems(fields, issue["fields"]["issuetype"]["id"])
+            problems = self._field_problems(fields, issue["fields"]["issuetype"]["id"], issue["key"].split("-")[0])
             if problems:
                 return 400, {"errorMessages": [], "errors": problems}
             self._log_change(issue, self._who(rec), fields)
@@ -299,14 +412,14 @@ class JiraSite:
                     issue["labels"].append(op["add"])
             issue["version"] += 1
             return 204, None
-        if method == "POST" and (mt := m(r"issue/(TRASH-\d+)/comment", path)):
+        if method == "POST" and (mt := m(r"issue/([A-Z]+-\d+)/comment", path)):
             issue = self.issues.get(mt.group(1))
             if issue is None:
                 return 404, {"errorMessages": ["Issue does not exist."], "errors": {}}
             issue["comments"].append({"body": body.get("body")})
             issue["version"] += 1
             return 201, {"id": str(len(issue["comments"]))}
-        if method == "GET" and (mt := m(r"issue/(TRASH-\d+)/changelog", path)):
+        if method == "GET" and (mt := m(r"issue/([A-Z]+-\d+)/changelog", path)):
             issue = self.issues.get(mt.group(1))
             if issue is None:
                 return 404, {"errorMessages": ["Issue does not exist."], "errors": {}}
@@ -316,12 +429,17 @@ class JiraSite:
             return 200, {"values": page, "startAt": start, "maxResults": size, "total": len(issue["changelog"]),
                          "isLast": start + size >= len(issue["changelog"])}
         if method == "GET" and path == "search/jql":
+            if self.fail_search:
+                return self.fail_search
             jql = rec["query"].get("jql", "")
             project = re.search(r'project\s*=\s*"?([A-Z][A-Z0-9]*)"?', jql)
             itype = re.search(r'issuetype\s*=\s*"?(\w+)"?', jql)
+            parent = re.search(r'parent\s*=\s*"?([A-Z][A-Z0-9]*-\d+)"?', jql)
+            names = {t["id"]: t["name"] for t in self.all_types()}
             rows = [i for i in self.issues.values()
-                    if (not project or project.group(1) == "TRASH")
-                    and (not itype or itype.group(1) in (i["fields"]["issuetype"]["id"], dict((t["id"], t["name"]) for t in self.types).get(i["fields"]["issuetype"]["id"])))]
+                    if (not project or i["key"].split("-")[0] == project.group(1))
+                    and (not itype or itype.group(1) in (i["fields"]["issuetype"]["id"], names.get(i["fields"]["issuetype"]["id"])))
+                    and (not parent or (i["fields"].get("parent") or {}).get("key") == parent.group(1))]
             size = int(rec["query"].get("maxResults", 50))
             start = int(rec["query"].get("nextPageToken", 0))
             page = rows[start:start + size]
@@ -364,13 +482,16 @@ class JiraSite:
 
 
 def complete_site(**kw):
-    """A project where every field config.json declares exists, has a context and is on its screens."""
+    """A project where every field config.json declares exists, has a context and is on its screens.
+    With team_project=True DROP also has them on its Epic and Story layouts."""
     site = JiraSite(**kw)
     for name, type_name, sid in [("Phase", "textfield", 21), ("Document Section Reference", "textfield", 21),
                                  ("Relative Complexity Note", "textarea", 21), ("Acceptance Criteria", "textarea", 19),
                                  ("Implementation Prompt", "textarea", 19), ("Technical & Architectural Guardrails", "textarea", 19),
                                  ("Unit & Integration Test Specifications", "textarea", 19)]:
         site.add_field(name, f"{CF}:{type_name}", on_screens=(sid,))
+    if site.team_project:
+        site.put_on_layouts()
     return site
 
 

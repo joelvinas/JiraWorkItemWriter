@@ -26,7 +26,7 @@
   {% if not admin_present %}
     <p class="conn bad">
       {% if admin_error %}{{ admin_error }}{% else %}Setup needs .env.admin, the Interim-Site-Admin service account.{% endif %}
-      See the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md). Nothing else in the app needs it: the Field check and Upload pages run as the writer account.
+      See the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md). Nothing else in the app needs it: the Epics, Stories and Field check pages run as the writer account.
     </p>
   {% else %}
     <div class="actions">

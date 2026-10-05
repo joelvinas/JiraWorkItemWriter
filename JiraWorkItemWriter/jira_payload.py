@@ -22,8 +22,6 @@ from adf import adf_to_text, field_to_adf
 from fieldmap import FieldSpec
 
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
-PLACEHOLDER_RE = re.compile(r"\b[A-Z][A-Z0-9]*-TBD-\d+\b")
-STORY_PLACEHOLDER_RE = re.compile(r"atomic story\s+([A-Z][A-Z0-9]*-TBD-\d+)")
 FENCE_RE = re.compile(r"^\s*```[a-zA-Z]*\s*\n(.*?)\n\s*```\s*$", re.DOTALL)
 
 SUMMARY_LIMIT = 255  # Jira refuses a longer summary
@@ -65,39 +63,6 @@ def parse_story(text: str) -> dict:
     if not isinstance(story, dict):
         raise StoryFileError("jira_fields must be a mapping of field names to values.")
     return story
-
-
-def _iter_strings(obj: Any) -> Iterator[str]:
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, dict):
-        for value in obj.values():
-            yield from _iter_strings(value)
-    elif isinstance(obj, list):
-        for value in obj:
-            yield from _iter_strings(value)
-
-
-def detect_placeholder(story: dict) -> str | None:
-    """Find the story's own placeholder id, for example ICE-TBD-4."""
-    blob = "\n".join(_iter_strings(story))
-    own = STORY_PLACEHOLDER_RE.search(blob)
-    if own:
-        return own.group(1)
-    found = PLACEHOLDER_RE.findall(blob)
-    if not found:
-        return None
-    return max(set(found), key=found.count)
-
-
-def _replace(obj: Any, old: str, new: str) -> Any:
-    if isinstance(obj, str):
-        return re.sub(rf"(?<![\w-]){re.escape(old)}(?![\w-])", new, obj)
-    if isinstance(obj, dict):
-        return {k: _replace(v, old, new) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_replace(v, old, new) for v in obj]
-    return obj
 
 
 # --------------------------------------------------------------------------- fields
@@ -142,77 +107,34 @@ def fields_from(data: dict, specs: list[FieldSpec]) -> tuple[dict[str, Any], lis
 
 
 # --------------------------------------------------------------------------- the edit call
-def _link_entry(dep: dict, issue_key: str, warnings: list[str]) -> dict | None:
-    link_type = str(dep.get("link_type") or "").strip()
-    inward = str(dep.get("inward_issue") or "").strip()
-    outward = str(dep.get("outward_issue") or "").strip()
-    if not (link_type and inward and outward):
-        warnings.append("A dependency needs link_type, inward_issue and outward_issue, so it was skipped.")
-        return None
-    # The edit call describes the link from the edited issue's point of view.
-    # If this issue is the inward end (for example "is blocked by"), the other
-    # issue appears under inwardIssue, exactly as in the issue's own JSON.
-    if issue_key == inward:
-        side, other = "inwardIssue", outward
-    elif issue_key == outward:
-        side, other = "outwardIssue", inward
-    else:
-        warnings.append(
-            f"Dependency {link_type} {inward} / {outward} does not involve {issue_key}, so it was skipped."
-        )
-        return None
-    return {"add": {"type": {"name": link_type}, side: {"key": other}}}
+def build_payload(story: dict, specs: list[FieldSpec], field_map: dict, issue_key: str) -> dict:
+    """Return {payload, fields, warnings, dependencies_ignored} for editing an existing issue from a story mapping.
 
-
-def build_payload(
-    story: dict,
-    specs: list[FieldSpec],
-    field_map: dict,
-    issue_key: str,
-    placeholder: str | None = None,
-    include_links: bool = True,
-) -> dict:
-    """Return {payload, fields, warnings, placeholder} for editing an existing issue from a story mapping.
-
-    `specs` says which YAML keys fill which Jira fields (fieldmap.fields_for); `field_map` supplies the
-    dependencies mapping.
+    `specs` says which YAML keys fill which Jira fields (fieldmap.fields_for); `field_map` names the
+    dependencies key. Dependencies are never part of an edit: links are created when the Stories are created
+    (Create mode), where both ends are known, and an edit would add the same link again every time it is sent.
     """
     issue_key = (issue_key or "").strip().upper()
     if not ISSUE_KEY_RE.match(issue_key):
         raise StoryFileError("Enter an issue key such as RTFD-12.")
 
-    placeholder = (placeholder or "").strip() or detect_placeholder(story)
-    if placeholder:
-        story = _replace(story, placeholder, issue_key)
-
-    dep_cfg = field_map.get("dependencies", {})
-    dep_key = dep_cfg.get("yaml_key", "dependencies")
-
+    dep_key = field_map.get("dependencies", {}).get("yaml_key", "dependencies")
     fields, report, warnings = fields_from(story, specs)
     payload: dict[str, Any] = {}
     if fields:
         payload["fields"] = fields
 
     deps = story.get(dep_key)
-    if include_links and deps:
-        if not isinstance(deps, list):
-            raise StoryFileError("dependencies must be a list.")
-        entries = [e for e in (_link_entry(d, issue_key, warnings) for d in deps if isinstance(d, dict)) if e]
-        if entries:
-            link_field = dep_cfg.get("jira_field", "issuelinks")
-            payload.setdefault("update", {})[link_field] = entries
-            report.append({"yaml_key": dep_key, "jira_field": link_field, "name": "Issue links",
-                           "format": f"{len(entries)} link" + ("s" if len(entries) != 1 else ""),
-                           "chars": None, "preview": ", ".join(f"{e['add']['type']['name']} {next(iter(v['key'] for k, v in e['add'].items() if k != 'type'))}" for e in entries)})
+    ignored = len(deps) if isinstance(deps, list) else (1 if deps else 0)
+    if ignored:
+        warnings.append(f"This file has {ignored} dependenc{'y' if ignored == 1 else 'ies'}. They are ignored in Edit mode: "
+                        "links are created in Create mode, once both Stories exist.")
 
     known = {s.yaml_key for s in specs} | {dep_key, *IDENTITY_KEYS}
     extra = sorted(k for k in story if k not in known)
     if extra:
         warnings.append("Not mapped for this issue type, so ignored: " + ", ".join(map(str, extra)) + ".")
 
-    leftover = sorted({m for s in _iter_strings(payload) for m in PLACEHOLDER_RE.findall(s)})
-    if leftover:
-        warnings.append("Placeholders still present: " + ", ".join(leftover) + ". Replace them before sending.")
     proposed = keys.unresolved(payload)
     if proposed:
         warnings.append("Proposed keys still present: " + ", ".join(proposed)
@@ -221,4 +143,4 @@ def build_payload(
     if not payload:
         raise StoryFileError("Nothing to send: none of the mapped fields were found in the file.")
 
-    return {"payload": payload, "fields": report, "warnings": warnings, "placeholder": placeholder}
+    return {"payload": payload, "fields": report, "warnings": warnings, "dependencies_ignored": ignored}

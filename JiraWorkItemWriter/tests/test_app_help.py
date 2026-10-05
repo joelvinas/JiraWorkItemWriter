@@ -55,8 +55,9 @@ class Guide(unittest.TestCase):
 
     def test_the_guide_describes_the_pages_that_exist(self):
         text = GUIDE.read_text(encoding="utf-8")
-        for page in ("Self-check", "Setup", "Field check", "Upload"):
+        for page in ("Self-check", "Setup", "Field check", "Epics", "Stories"):
             self.assertIn(page, text)
+        self.assertNotIn("Upload", text)  # the page was renamed Stories
         self.assertIn("optional", text.lower())  # the admin account is optional
 
     def test_the_guide_does_not_contain_a_real_looking_secret(self):
