@@ -86,9 +86,9 @@ class Guide(unittest.TestCase):
         self.assertIn("only the target project", titles[4])
         self.assertIn("checks", titles[5])
         self.assertIn("Back up", titles[6])
-        for needle in ("read:project:jira", "read:jira-work", "write:jira-work", "Access", "never established why", "/help/team-managed",
+        for needle in ("read:project:jira", "read:jira-work", "write:jira-work", "Access", "/help/team-managed",
                        "Field check", "Self-check", "Setup", "`site`"):
-            self.assertIn(needle.replace("never established why", "we never established why"), section)
+            self.assertIn(needle, section)
 
     def test_the_reset_step_names_the_real_files_and_does_not_send_anyone_to_forget(self):
         text = GUIDE.read_text(encoding="utf-8")
@@ -118,13 +118,34 @@ class Guide(unittest.TestCase):
 
     PLACEHOLDER = "(to be filled in)"
 
-    def test_checklist_step_3_asks_for_what_was_observed_on_drop_and_leaves_a_marked_placeholder_until_given(self):
+    def test_checklist_step_3_states_the_drop_facts_and_warns_against_copying_them(self):
         text = GUIDE.read_text(encoding="utf-8")
         step3 = re.search(r"^3\. \*\*The writer is allowed.*?(?=^4\. )", text, re.M | re.S).group(0)
-        self.assertIn("What we observed on DROP", step3)
-        self.assertIn("Access setting", step3)
-        self.assertIn("writer account is listed", step3)
-        self.assertIn(self.PLACEHOLDER, step3)  # the facts are the project owner's to give; they are not invented here
+        for needle in ("Everyone's an admin", "not listed in the space's People", "cannot be added from the People page",
+                       "site-wide access", "Do not copy this to a real space", "Field check", "one test Epic",
+                       "Private", "Limited", "Open", "need the writer to be added", "has not been tested"):
+            self.assertIn(needle, step3)
+        self.assertNotIn(self.PLACEHOLDER, text)  # the facts were given by the project owner; nothing is left to fill in
+
+    def test_the_scope_table_lists_the_attachment_scope_as_optional_and_unused(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        row = next(l for l in text.splitlines() if l.startswith("| `write:attachment:jira`"))
+        for needle in ("Optional", "not used by the app today", "planned feature", "may already cover adding attachments",
+                       "scopes-for-oauth-2-3LO-and-forge-apps", "Create attachments", "Use only the scopes the app uses today"):
+            self.assertIn(needle, row)
+        step2 = re.search(r"^2\. \*\*The writer service account.*?(?=^3\. )", text, re.M | re.S).group(0)
+        self.assertIn("`write:attachment:jira` is optional and unused today", step2)
+
+    def test_the_guide_says_which_pages_read_the_admin_credential(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        row = next(l for l in text.splitlines() if l.startswith("| **Interim-Site-Admin**"))
+        self.assertIn("**Setup** page (plan and apply)", row)
+        self.assertIn("**Self-check** page's read-only admin check", row)
+        self.assertNotIn("page only", row)
+
+    def test_a_leaked_writer_token_is_described_as_reaching_every_space_it_can_edit(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        self.assertIn("in every space the account can edit, not only the target space", text)
 
     def test_the_run_is_not_declared_ready_while_a_placeholder_is_left(self):
         plan = (ROOT / "docs" / "implementation-plan.md").read_text(encoding="utf-8")

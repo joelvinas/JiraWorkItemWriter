@@ -4,10 +4,10 @@ This guide walks you through creating the two Atlassian **service accounts** the
 
 | Account | Purpose | Credentials file | Used by |
 |---|---|---|---|
-| **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | The **Setup** page only |
+| **Interim-Site-Admin** | Setup and management: creates missing custom fields, contexts and screen placements | `.env.admin` | The **Setup** page (plan and apply) and the **Self-check** page's read-only admin check |
 | **Story-Writer-Bot** | Day-to-day work: creates epics and stories | `.env.writer` | The **Epics**, **Stories**, **Field check** and team-managed checklist (on **Setup**) pages |
 
-Two accounts keep the powerful credential separate from the everyday one. The admin account is switched on only for setup and management. If the writer's token ever leaks, it can create issues but cannot change your site's configuration.
+Two accounts keep the powerful credential separate from the everyday one. The admin account is switched on only for setup and management. If the writer's token ever leaks, it can create and edit issues (and, because Atlassian's description of the `write:jira-work` scope includes deleting issues, possibly delete them) in every space the account can edit, not only the target space; it cannot change your site's configuration.
 
 **The admin account is optional.** You only need it if you want the Setup page to create the custom fields for you. Without it, create the fields by hand in Jira (the Field check page lists exactly which ones are missing) and use only the writer account.
 
@@ -127,6 +127,7 @@ Select only what each account needs.
 | `read:project:jira` | Read the project itself, including whether it is company-managed or team-managed |
 | `write:jira-work` | Create and edit issues, set field values and parent links |
 | `read:jira-user` | Optional. Only fills in the "Authenticated as" line, or if the writer must look up users |
+| `write:attachment:jira` | Optional, and **not used by the app today**. Reserved for a planned feature: attaching the source YAML of an Epic or Story to its Jira issue. `write:jira-work` may already cover adding attachments, which would make this scope redundant: Atlassian's scope list describes `write:jira-work` as "Create and edit issues in Jira, post comments as the user, create worklogs, and delete issues" and does not itemise attachments ([scopes](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3LO-and-forge-apps/)); adding an attachment also needs the project permissions Browse Projects and Create attachments ([Atlassian](https://support.atlassian.com/jira/kb/how-to-add-an-attachment-to-a-jira-cloud-issue-using-rest-api/)). Use only the scopes the app uses today, unless the attachment feature is being built. |
 
 The writer does **not** need `manage:jira-configuration` or `manage:jira-project`. Leaving them off is deliberate.
 
@@ -219,9 +220,11 @@ Do this once, in this order, the first time the app is pointed at a real site (n
    - `field_ids.json` and `field_ids.report.json` (the Field check rebuilds them).
 
    Move them to a folder that is **not in Git and not a synced folder** (they hold full Epic and Story text, unencrypted). The app creates a fresh, empty `workitems.db` the next time it starts. Do not use "forget this mapping" for this: it is for an issue someone deleted in Jira, one at a time, and is not a reset.
-2. **The writer service account exists on the real site** (Steps 2 to 5 above), and its API token's scopes include `read:jira-work`, `write:jira-work` and `read:project:jira` (and, optionally, `read:jira-user`).
-3. **The writer is allowed to create and edit in the target space.** Open the space's **Access** setting in Jira and check that the writer account can create and edit work items there. (In the test space it worked, but we never established why. Check this; do not assume it.)
-   - **What we observed on DROP (to be filled in):** the space's Access setting is (to be filled in); the writer account is listed there as (to be filled in).
+2. **The writer service account exists on the real site** (Steps 2 to 5 above), and its API token's scopes include `read:jira-work`, `write:jira-work` and `read:project:jira` (and, optionally, `read:jira-user`). `write:attachment:jira` is optional and unused today: use only the scopes the app uses unless the attachment feature is being built (see the scope table above).
+3. **The writer is allowed to create and edit in the target space.** Open the space's **Access** setting in Jira and check what the writer account can do there.
+   - **What we observed on DROP:** the space's Access setting is **"Everyone's an admin"** (anyone with access to the site can access and administer the space). The writer account is **not listed in the space's People**; a service account cannot be added from the People page. It works because of that site-wide access.
+   - **Do not copy this to a real space.** Check what the writer can do there (create and edit, and nothing it does not need), for example by running the Field check and creating one test Epic.
+   - **The Access options** are: **Everyone's an admin** (anyone with access to the site can access and administer the space); **Private** (only admins and people you add); **Limited** (anyone on the site can view and comment; only people you add can create and edit); **Open** (anyone with access to the site can search, view, create and edit). **Limited** and **Private** need the writer to be added, which may not be possible for a service account. **Open** looks like the least privilege that works, but this has not been tested.
 4. **Add the seven fields to the Epic and Story layouts** as the [team-managed guide](/help/team-managed) describes: both issue types, each saved.
 5. **Use a `config.json` that lists only the target project**, with `site` set to the real Jira address. Remove every other project from it, so that no create or edit can land in another project.
 6. **Run the checks.** Open the **Field check** and the **Self-check**: every field must be create-ready for the target project, and the writer must sign in. On the **Setup** page, the team-managed checklist must show **yes** everywhere.

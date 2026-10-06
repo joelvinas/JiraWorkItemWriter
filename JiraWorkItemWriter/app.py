@@ -662,7 +662,8 @@ def admin_refusal(exc: JiraError) -> str:
 
 
 def admin_client() -> JiraClient:
-    """The interim admin service account. Used only by the Setup page, never by upload."""
+    """The interim admin service account, for the Setup page's plan and apply routes. (The Self-check's admin route also reads
+    settings.admin(), for a read-only sign-in check.) The Epic and Story flows never use it."""
     creds = settings.admin()
     if creds is None:
         raise SettingsError(
