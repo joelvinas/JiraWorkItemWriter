@@ -116,6 +116,27 @@ class Guide(unittest.TestCase):
         for heading in ("Starting and stopping the app", "Before the first real run", "Back up"):
             self.assertIn(heading, page)
 
+    PLACEHOLDER = "(to be filled in)"
+
+    def test_checklist_step_3_asks_for_what_was_observed_on_drop_and_leaves_a_marked_placeholder_until_given(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        step3 = re.search(r"^3\. \*\*The writer is allowed.*?(?=^4\. )", text, re.M | re.S).group(0)
+        self.assertIn("What we observed on DROP", step3)
+        self.assertIn("Access setting", step3)
+        self.assertIn("writer account is listed", step3)
+        self.assertIn(self.PLACEHOLDER, step3)  # the facts are the project owner's to give; they are not invented here
+
+    def test_the_run_is_not_declared_ready_while_a_placeholder_is_left(self):
+        plan = (ROOT / "docs" / "implementation-plan.md").read_text(encoding="utf-8")
+        status = re.search(r"\*\*Real-site run status: ([^*.]+)\.?\*\*", plan)
+        self.assertIsNotNone(status, "the plan has no 'Real-site run status' line")
+        value = status.group(1).strip().lower()
+        self.assertIn(value, ("not ready", "ready"))
+        if value == "ready":
+            for name in ("docs/support/SETUP-service-accounts.md", "docs/security-notes.md"):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertNotIn(self.PLACEHOLDER, text, f"{name} still has a placeholder, but the real-site run is declared ready")
+
     def test_the_guide_does_not_contain_a_real_looking_secret(self):
         text = GUIDE.read_text(encoding="utf-8")
         self.assertNotRegex(text, r"ATATT[A-Za-z0-9_\-]{20,}")  # Atlassian API token prefix
