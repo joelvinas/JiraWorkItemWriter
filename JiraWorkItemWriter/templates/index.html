@@ -3,18 +3,151 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Story to Jira</title>
+  <title>Stories</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body data-base-url="{{ site }}" data-configured="{{ 'false' if writer_error else 'true' }}">
 
 <header class="masthead">
-  <h1>Story to Jira</h1>
-  <p>Read a story YAML file, build the JSON for Jira's edit-issue call, review it, then send it.</p>
-  {% with page="upload" %}{% include "_nav.html" %}{% endwith %}
+  <h1>Stories</h1>
+  <p>Create the Stories of one Epic in Jira under that Epic, or edit one Story that already exists.</p>
+  {% with page="stories" %}{% include "_nav.html" %}{% endwith %}
+  <div class="modes" role="group" aria-label="What to do">
+    <button id="modeCreate" type="button" class="mode" aria-pressed="true">Create</button>
+    <button id="modeEdit" type="button" class="mode" aria-pressed="false">Edit existing</button>
+  </div>
 </header>
 
-<div class="layout">
+<div class="layout" id="createMode" data-projects="{{ projects|join(',') }}">
+  <section class="rail" aria-label="Story files">
+    <div id="sDrop" class="drop" tabindex="0" role="button" aria-label="Choose the story files of one Epic">
+      <input type="file" id="sFile" accept=".yaml,.yml,.md,.txt" multiple hidden>
+      <p class="drop-title" id="sDropTitle">Drop the story files here</p>
+      <p class="drop-sub" id="sDropSub">the Stories of one Epic, or click to choose them</p>
+    </div>
+
+    <div class="field">
+      <label for="sProject">Jira project</label>
+      <select id="sProject">
+        {% for p in projects %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="sSelect">Story</label>
+      <select id="sSelect" disabled aria-label="Story to create"></select>
+      <p class="hint" id="sProgress">Choose the story files to see their Stories.</p>
+    </div>
+
+    <p id="sError" class="error" role="alert" hidden></p>
+    <ul id="sFileWarnings" class="warnings" hidden></ul>
+
+    <p class="conn {{ 'bad' if (writer_error or map_error) else '' }}">
+      {% if writer_error %}{{ writer_error }}{% else %}Creates as the writer account, through the Atlassian gateway.{% endif %}
+      {% if map_error %}{{ map_error }}{% endif %}
+    </p>
+  </section>
+
+  <main class="stage" aria-live="polite">
+    <div id="sEmpty" class="empty">
+      <h2>No Stories chosen yet</h2>
+      <p>Choose the story files of one Epic. Each Story is created under the Epic named in its <code>parent</code>, after a live check of the project. Nothing is sent to Jira until you confirm.</p>
+    </div>
+
+    <div id="sMain" hidden>
+      <section class="card" id="sParentCard">
+        <h2 class="section">Parent Epic</h2>
+        <p id="sParent" class="note"></p>
+        <p id="sParentGone" class="note error" hidden></p>
+        <button id="sForgetParent" type="button" class="ghost" hidden>Forget this mapping...</button>
+      </section>
+
+      <div class="dialog-actions">
+        <button id="sCreateAll" type="button" class="primary" disabled>Create all remaining...</button>
+        <span class="hint" id="sCreateAllHint"></span>
+      </div>
+      <p id="sBatchOutcome" class="outcome" hidden></p>
+      <ul id="sBatchResults" class="actions-list"></ul>
+
+      <div id="sDetail" class="card" hidden>
+        <h2 id="sTitle" class="section"></h2>
+        <p id="sState" class="note" hidden></p>
+        <p id="sGate" class="note" hidden></p>
+        <ul id="sGateReasons" class="warnings" hidden></ul>
+        <ul id="sGateNotes" class="warnings" hidden></ul>
+        <ul id="sWarnings" class="warnings" hidden></ul>
+
+        <div id="sDuplicates" class="note" hidden>
+          <p>A Story with this summary already exists under this Epic:</p>
+          <ul id="sDuplicatesList"></ul>
+          <p class="hint">If one of these is the same Story (for example after the database was deleted), do not create it again. Adopting existing Stories is not built yet.</p>
+          <button id="sCreateAnyway" type="button" class="ghost">Create a new Story anyway</button>
+        </div>
+
+        <div id="sUnchecked" class="note error" hidden>
+          <p id="sUncheckedText"></p>
+          <button id="sCreateUnchecked" type="button" class="ghost">Create without the duplicate check</button>
+        </div>
+
+        <div class="dialog-actions">
+          <button id="sCreate" type="button" class="primary" disabled>Create in Jira</button>
+        </div>
+
+        <details class="request" id="sRequestBox">
+          <summary>Show the request that will be sent</summary>
+          <div class="request-head"><span class="verb">POST</span><code>/rest/api/3/issue</code></div>
+          <pre id="sBody" class="code" tabindex="0" aria-label="Request body"></pre>
+          <div class="request-foot"><button id="sCopy" type="button" class="ghost">Copy JSON</button></div>
+        </details>
+
+        <p id="sPendingNote" class="note" hidden></p>
+        <p id="sLinkPlan" class="note" hidden></p>
+        <p id="sOutcome" class="outcome" hidden></p>
+        <ul id="sFixups" class="actions-list"></ul>
+
+        <h2 class="section">Where each part goes</h2>
+        <div class="map-wrap">
+          <table class="map">
+            <thead><tr><th scope="col">YAML key</th><th scope="col">Jira field</th><th scope="col">Stored as</th><th scope="col" class="num">Characters</th><th scope="col">Starts with</th></tr></thead>
+            <tbody id="sMapBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <section id="sLinksBox" class="card" hidden>
+        <h2 class="section">Links between these Stories</h2>
+        <p class="hint">A link is created as soon as both of its Stories exist. Nothing here is retried by itself.</p>
+        <ul id="sLinks" class="actions-list"></ul>
+        <div class="dialog-actions">
+          <button id="sMakeLinks" type="button" class="ghost" hidden>Create the links that are ready</button>
+          <button id="sRetryLinks" type="button" class="ghost" hidden>Try the failed links again</button>
+        </div>
+        <p id="sLinksOutcome" class="note" hidden></p>
+      </section>
+
+      <section id="sWaitingBox" class="card" hidden>
+        <h2 class="section">Waiting for an update</h2>
+        <p class="hint">These Stories are in Jira but their text still mentions a Story by its proposed key. They are updated when that Story is created.</p>
+        <ul id="sWaiting" class="actions-list"></ul>
+        <button id="sRetry" type="button" class="ghost" hidden>Update the ones that are ready</button>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog id="sConfirm">
+  <form method="dialog">
+    <h2 id="sConfirmTitle">Create?</h2>
+    <p id="sConfirmText"></p>
+    <div id="sConfirmBodies" hidden></div>
+    <div class="dialog-actions">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" class="primary" id="sConfirmOk">Create</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="layout" id="editMode" hidden>
   <section class="rail" aria-label="Inputs">
     <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose a YAML file">
       <input type="file" id="file" accept=".yaml,.yml,.md,.txt" hidden>
@@ -27,17 +160,6 @@
       <input id="issueKey" type="text" placeholder="RTFD-12" autocomplete="off" spellcheck="false">
       <p class="hint">Read from the file name when it starts with a key.</p>
     </div>
-
-    <div class="field">
-      <label for="placeholder">Placeholder to replace</label>
-      <input id="placeholder" type="text" placeholder="Detected from the file" autocomplete="off" spellcheck="false">
-      <p class="hint">Every match is swapped for the issue key, for example ICE-TBD-4.</p>
-    </div>
-
-    <label class="check">
-      <input type="checkbox" id="links" checked>
-      <span>Add dependencies as issue links<small>Untick if the issue already has them.</small></span>
-    </label>
 
     <button id="generate" class="primary" type="button" disabled>Generate JSON</button>
     <p id="error" class="error" role="alert" hidden></p>
@@ -59,7 +181,7 @@
     </div>
 
     <div id="result" hidden>
-      <p id="replaced" class="note" hidden></p>
+      <p id="depsNote" class="note error" hidden></p>
       <ul id="warnings" class="warnings" hidden></ul>
 
       <div class="request">
@@ -101,6 +223,7 @@
   </form>
 </dialog>
 
+<script src="{{ url_for('static', filename='stories.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

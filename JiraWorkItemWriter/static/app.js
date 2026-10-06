@@ -86,8 +86,6 @@
       const data = await postJson("/api/generate", {
         yaml_text: state.yamlText,
         issue_key: $("issueKey").value,
-        placeholder: $("placeholder").value,
-        include_links: $("links").checked,
       });
       if (!data.ok) {
         showError(data.error || "Something went wrong.");
@@ -119,9 +117,11 @@
     });
     warnings.hidden = data.warnings.length === 0;
 
-    const replaced = $("replaced");
-    replaced.textContent = data.placeholder ? `Replaced ${data.placeholder} with ${data.issue_key}.` : "";
-    replaced.hidden = !data.placeholder;
+    const deps = $("depsNote");
+    deps.textContent = data.dependencies_ignored
+      ? `This file has ${data.dependencies_ignored} dependenc${data.dependencies_ignored === 1 ? "y" : "ies"}. They are ignored in Edit mode: links are created in Create mode, once both Stories exist.`
+      : "";
+    deps.hidden = !data.dependencies_ignored;
 
     const body = $("mapBody");
     body.replaceChildren();
@@ -212,7 +212,7 @@
       if (data.ok) {
         showOutcome(true, `Jira accepted the update (${data.status}).`, null, data.browse_url);
       } else if (data.status) {
-        showOutcome(false, `Jira answered ${data.status} ${data.reason || ""}`.trim(), data.detail);
+        showOutcome(false, `Jira answered ${data.status} ${data.reason || ""}`.trim() + (data.note ? `. ${data.note}` : ""), data.detail);
       } else {
         showOutcome(false, data.error || "The update was not sent.");
       }

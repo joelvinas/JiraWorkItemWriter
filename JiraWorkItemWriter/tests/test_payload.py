@@ -1,4 +1,4 @@
-"""Building Jira v3 requests from story and Epic YAML: ADF fields, one-line strings, links, placeholders."""
+"""Building Jira v3 requests from story and Epic YAML: ADF fields, one-line strings, and what an edit leaves out."""
 
 import copy
 import json
@@ -16,7 +16,6 @@ from fieldmap import fields_for  # noqa: E402
 from jira_payload import (  # noqa: E402
     StoryFileError,
     build_payload,
-    detect_placeholder,
     fields_from,
     load_field_map,
     load_yaml,
@@ -184,27 +183,7 @@ class TheReadableSummary(unittest.TestCase):
                                              "technical_architectural_guardrails", "unit_integration_test_specifications"])
 
 
-class PlaceholdersAndProposedKeys(unittest.TestCase):
-    def test_the_stories_own_placeholder_is_detected_and_replaced_with_its_key(self):
-        data = story(description="This is atomic story ICE-TBD-4, see ICE-TBD-4 and ICE-TBD-40.")
-        self.assertEqual(detect_placeholder(data), "ICE-TBD-4")
-        result = build(data)
-        self.assertEqual(result["placeholder"], "ICE-TBD-4")
-        text = adf_to_text(result["payload"]["fields"]["description"])
-        self.assertEqual(text, "This is atomic story TRASH-12, see TRASH-12 and ICE-TBD-40.")  # whole tokens only
-
-    def test_an_explicit_placeholder_wins(self):
-        result = build(story(description="See ICE-TBD-9 and ICE-TBD-4."), placeholder="ICE-TBD-9")
-        self.assertEqual(adf_to_text(result["payload"]["fields"]["description"]), "See TRASH-12 and ICE-TBD-4.")
-
-    def test_the_most_common_placeholder_is_chosen_when_none_is_named(self):
-        self.assertEqual(detect_placeholder({"a": "ICE-TBD-1 ICE-TBD-2 ICE-TBD-2"}), "ICE-TBD-2")
-        self.assertIsNone(detect_placeholder({"a": "nothing here"}))
-
-    def test_placeholders_left_over_are_warned_about(self):
-        result = build(story(description="Needs ICE-TBD-7 and ICE-TBD-8 and atomic story ICE-TBD-4."))
-        self.assertTrue(any("Placeholders still present: ICE-TBD-7, ICE-TBD-8" in w for w in result["warnings"]))
-
+class ProposedKeys(unittest.TestCase):
     def test_proposed_keys_still_in_the_text_are_warned_about(self):
         result = build(story(description="Blocked by @@Story-03-02@@ and PROJ-Epic-07."))
         warning = next(w for w in result["warnings"] if w.startswith("Proposed keys still present"))
@@ -215,48 +194,47 @@ class PlaceholdersAndProposedKeys(unittest.TestCase):
         self.assertFalse(any("Proposed keys" in w for w in build()["warnings"]))
 
 
-class Links(unittest.TestCase):
-    def dep(self, inward="TRASH-12", outward="TRASH-5", link="Blocks"):
+class RetiredPlaceholders(unittest.TestCase):
+    def test_the_old_placeholder_logic_is_gone(self):
+        for name in ("detect_placeholder", "_replace", "_link_entry", "PLACEHOLDER_RE", "STORY_PLACEHOLDER_RE"):
+            self.assertFalse(hasattr(jira_payload, name), name)
+
+    def test_an_old_style_placeholder_in_the_text_is_ordinary_text_now(self):
+        result = build(story(description="This is atomic story ICE-TBD-4."))
+        self.assertEqual(adf_to_text(result["payload"]["fields"]["description"]), "This is atomic story ICE-TBD-4.")
+        self.assertFalse(any("laceholder" in w for w in result["warnings"]))
+
+    def test_the_old_options_are_not_accepted(self):
+        with self.assertRaises(TypeError):
+            build(placeholder="ICE-TBD-4")
+        with self.assertRaises(TypeError):
+            build(include_links=False)
+        self.assertNotIn("placeholder", build())
+
+
+class DependenciesAreNotPartOfAnEdit(unittest.TestCase):
+    def dep(self, inward="@@Story-03-01@@", outward="@@Story-03-02@@", link="Blocks"):
         return {"link_type": link, "inward_issue": inward, "outward_issue": outward}
 
-    def links_of(self, deps, **kw):
-        result = build(story(dependencies=deps), **kw)
-        return result["payload"].get("update", {}).get("issuelinks"), result
+    def test_they_are_ignored_with_a_visible_warning_and_nothing_is_sent_for_them(self):
+        result = build(story(dependencies=[self.dep(), self.dep(link="Relates")]))
+        self.assertEqual(result["dependencies_ignored"], 2)
+        self.assertTrue(any("2 dependencies. They are ignored in Edit mode" in w and "Create mode" in w for w in result["warnings"]))
+        self.assertNotIn("update", result["payload"])
+        self.assertFalse(any(f["jira_field"] == "issuelinks" for f in result["fields"]))
 
-    def test_this_issue_as_the_inward_end(self):
-        links, result = self.links_of([self.dep()])
-        self.assertEqual(links, [{"add": {"type": {"name": "Blocks"}, "inwardIssue": {"key": "TRASH-5"}}}])
-        self.assertEqual(result["fields"][-1]["format"], "1 link")
-        self.assertEqual(result["fields"][-1]["preview"], "Blocks TRASH-5")
+    def test_one_dependency_is_singular(self):
+        result = build(story(dependencies=[self.dep()]))
+        self.assertTrue(any("1 dependency. They are ignored" in w for w in result["warnings"]))
 
-    def test_this_issue_as_the_outward_end(self):
-        links, _ = self.links_of([self.dep(inward="TRASH-5", outward="TRASH-12")])
-        self.assertEqual(links, [{"add": {"type": {"name": "Blocks"}, "outwardIssue": {"key": "TRASH-5"}}}])
+    def test_no_dependencies_means_no_warning(self):
+        result = build()
+        self.assertEqual(result["dependencies_ignored"], 0)
+        self.assertFalse(any("dependenc" in w for w in result["warnings"]))
+        self.assertNotIn("update", result["payload"])
 
-    def test_several_links_are_pluralised(self):
-        _, result = self.links_of([self.dep(), self.dep(outward="TRASH-6", link="Relates")])
-        self.assertEqual(result["fields"][-1]["format"], "2 links")
-
-    def test_a_link_that_does_not_involve_this_issue_is_skipped_with_a_warning(self):
-        links, result = self.links_of([self.dep(inward="TRASH-7", outward="TRASH-8")])
-        self.assertIsNone(links)
-        self.assertTrue(any("does not involve TRASH-12" in w for w in result["warnings"]))
-
-    def test_an_incomplete_link_is_skipped_with_a_warning(self):
-        links, result = self.links_of([{"link_type": "Blocks", "inward_issue": "TRASH-12"}])
-        self.assertIsNone(links)
-        self.assertTrue(any("needs link_type, inward_issue and outward_issue" in w for w in result["warnings"]))
-
-    def test_links_can_be_switched_off(self):
-        links, _ = self.links_of([self.dep()], include_links=False)
-        self.assertIsNone(links)
-
-    def test_dependencies_must_be_a_list(self):
-        with self.assertRaises(StoryFileError):
-            build(story(dependencies="TRASH-5"))
-
-    def test_the_update_section_is_absent_when_there_are_no_links(self):
-        self.assertNotIn("update", build()["payload"])
+    def test_the_dependencies_key_is_not_reported_as_unmapped(self):
+        self.assertFalse(any("Not mapped" in w for w in build(story(dependencies=[self.dep()]))["warnings"]))
 
 
 class TheIssueKey(unittest.TestCase):

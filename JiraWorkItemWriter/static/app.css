@@ -326,3 +326,10 @@ details.request > summary { cursor: pointer; padding: 0.7rem 1.1rem; font-weight
   background: var(--surface);
 }
 .card { border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 1.1rem; background: var(--surface); margin-top: 1rem; }
+
+/* ---- Stories page: the two modes ---- */
+.modes { display: flex; gap: 0.4rem; margin-top: 0.8rem; }
+button.mode { background: transparent; color: var(--ink); border: 1px solid var(--line); padding: 0.4rem 0.9rem; border-radius: 6px; cursor: pointer; font: inherit; }
+button.mode[aria-pressed="true"] { background: var(--viridian); color: #fff; border-color: var(--viridian); }
+#sConfirmBodies { max-height: 18rem; overflow: auto; margin: 0.6rem 0; }
+#sConfirmBodies pre.code { background: #000; color: #fff; padding: 0.7rem; font: 0.8rem/1.4 var(--mono); white-space: pre-wrap; margin: 0; }

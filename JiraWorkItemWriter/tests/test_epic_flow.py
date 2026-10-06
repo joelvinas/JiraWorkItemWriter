@@ -609,7 +609,7 @@ class SmallThings(unittest.TestCase):
         self.assertEqual(label_for("epic:1", file), "@@Epic-01@@")
         self.assertEqual(label_for("epic:7", file), "@@Epic-07@@")
         self.assertEqual(label_for("epic:7"), "@@Epic-07@@")
-        self.assertEqual(label_for("story:3:1"), "story:3:1")
+        self.assertEqual(label_for("story:3:1"), "@@Story-03-01@@")
 
 
 if __name__ == "__main__":

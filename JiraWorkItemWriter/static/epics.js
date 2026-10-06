@@ -542,6 +542,19 @@
         table.append(body);
         li.append(table);
       }
+      if (f.status === "gone") {
+        const btn = el("button", { type: "button", className: "ghost" }, "Forget this mapping...");
+        btn.addEventListener("click", () => ask(`Forget that ${f.label} is ${f.jira_key}?`,
+          `${f.jira_key} is no longer in Jira. Forgetting changes only this app's database, never Jira: ${f.label} is treated as not created, so it can be created again. ` +
+            "Its history is kept. Text that mentions it is queued to be updated when it exists again.",
+          async () => {
+            const res = await fetch("/api/forget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ canonical: f.source, confirm: true }) });
+            const data = await res.json();
+            if (!data.ok) error(data.error);
+            await refresh();
+          }, "Forget"));
+        li.append(btn);
+      }
       if (f.status === "blocked" || f.status === "no_baseline") {
         const btn = el("button", { type: "button", className: "ghost" }, "Overwrite with ours");
         btn.addEventListener("click", () => ask(`Overwrite ${f.jira_key}?`,
