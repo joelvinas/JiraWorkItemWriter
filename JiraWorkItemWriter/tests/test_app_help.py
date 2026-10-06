@@ -12,9 +12,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import ADMIN_EMAIL, WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
 from settings import Settings  # noqa: E402
+import settings as settings_module  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 GUIDE = ROOT / "docs" / "support" / "SETUP-service-accounts.md"
@@ -23,7 +25,7 @@ ADMIN_TOKEN, WRITER_TOKEN = "s3cret-admin-token", "s3cret-writer-token"
 
 class Guide(unittest.TestCase):
     def setUp(self):
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
 
     def test_the_guide_page_renders_the_file(self):
         r = self.client.get("/help/setup")
@@ -59,6 +61,102 @@ class Guide(unittest.TestCase):
             self.assertIn(page, text)
         self.assertNotIn("Upload", text)  # the page was renamed Stories
         self.assertIn("optional", text.lower())  # the admin account is optional
+
+    def test_it_says_how_to_start_and_stop_the_app(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        section = text.split("## Starting and stopping the app")[1].split("\n## ")[0]
+        for needle in ("start.bat", "Ctrl+C", "close the window", "Get-NetTCPConnection -LocalPort 5000", "PORT",
+                       "This page is from an earlier session of the app. Reload it.", "Reload"):
+            self.assertIn(needle, section)
+        self.assertNotIn("Stop the app", section)  # no such button: Ctrl+C or the window is enough
+
+    def test_the_stale_page_message_in_the_guide_is_the_one_the_app_sends(self):
+        self.assertIn(app_module.STALE_PAGE, GUIDE.read_text(encoding="utf-8"))
+
+    def test_the_first_real_run_checklist_is_complete_and_in_order(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        section = text.split("## Before the first real run")[1].split("\n## ")[0]
+        steps = re.findall(r"^(\d)\. \*\*([^*]+)\*\*", section, re.M)
+        self.assertEqual([n for n, _ in steps], ["1", "2", "3", "4", "5", "6", "7"])
+        titles = [t for _, t in steps]
+        self.assertIn("clean local state", titles[0])
+        self.assertIn("writer service account", titles[1])
+        self.assertIn("allowed to create and edit", titles[2])
+        self.assertIn("seven fields", titles[3])
+        self.assertIn("only the target project", titles[4])
+        self.assertIn("checks", titles[5])
+        self.assertIn("Back up", titles[6])
+        for needle in ("read:project:jira", "read:jira-work", "write:jira-work", "Access", "/help/team-managed",
+                       "Field check", "Self-check", "Setup", "`site`"):
+            self.assertIn(needle, section)
+
+    def test_the_reset_step_names_the_real_files_and_does_not_send_anyone_to_forget(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        section = text.split("## Before the first real run")[1].split("\n## ")[0]
+        for name in (settings_module.DATABASE_FILE, "workitems.db-journal", "workitems.db-wal", "workitems.db-shm", "output",
+                     settings_module.FIELD_IDS_FILE, "field_ids.report.json", "not in Git and not a synced folder"):
+            self.assertIn(name, section)
+        self.assertIn("is not a reset", section)  # "forget this mapping" is for an issue deleted in Jira
+        self.assertIn("fresh, empty", section)
+
+    def test_the_backup_section_says_when_how_and_where(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        section = text.split("## Back up `workitems.db` before each real session")[1].split("\n## ")[0]
+        for needle in ("only record", "before each real session", "not in Git and not synced", "workitems.db.2026-10-05", "Restore",
+                       "unencrypted", "adopting Stories"):
+            self.assertIn(needle, section)
+
+    def test_the_file_names_in_the_guide_are_the_ones_the_app_uses(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        for name in (settings_module.WRITER_FILE, settings_module.ADMIN_FILE, settings_module.CONFIG_FILE, settings_module.DATABASE_FILE):
+            self.assertIn(name, text)
+
+    def test_the_new_sections_are_in_the_contents_list_of_the_page(self):
+        page = self.client.get("/help/setup").get_data(as_text=True)
+        for heading in ("Starting and stopping the app", "Before the first real run", "Back up"):
+            self.assertIn(heading, page)
+
+    PLACEHOLDER = "(to be filled in)"
+
+    def test_checklist_step_3_states_the_drop_facts_and_warns_against_copying_them(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        step3 = re.search(r"^3\. \*\*The writer is allowed.*?(?=^4\. )", text, re.M | re.S).group(0)
+        for needle in ("Everyone's an admin", "not listed in the space's People", "cannot be added from the People page",
+                       "site-wide access", "Do not copy this to a real space", "Field check", "one test Epic",
+                       "Private", "Limited", "Open", "need the writer to be added", "has not been tested"):
+            self.assertIn(needle, step3)
+        self.assertNotIn(self.PLACEHOLDER, text)  # the facts were given by the project owner; nothing is left to fill in
+
+    def test_the_scope_table_lists_the_attachment_scope_as_optional_and_unused(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        row = next(l for l in text.splitlines() if l.startswith("| `write:attachment:jira`"))
+        for needle in ("Optional", "not used by the app today", "planned feature", "may already cover adding attachments",
+                       "scopes-for-oauth-2-3LO-and-forge-apps", "Create attachments", "Use only the scopes the app uses today"):
+            self.assertIn(needle, row)
+        step2 = re.search(r"^2\. \*\*The writer service account.*?(?=^3\. )", text, re.M | re.S).group(0)
+        self.assertIn("`write:attachment:jira` is optional and unused today", step2)
+
+    def test_the_guide_says_which_pages_read_the_admin_credential(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        row = next(l for l in text.splitlines() if l.startswith("| **Interim-Site-Admin**"))
+        self.assertIn("**Setup** page (plan and apply)", row)
+        self.assertIn("**Self-check** page's read-only admin check", row)
+        self.assertNotIn("page only", row)
+
+    def test_a_leaked_writer_token_is_described_as_reaching_every_space_it_can_edit(self):
+        text = GUIDE.read_text(encoding="utf-8")
+        self.assertIn("in every space the account can edit, not only the target space", text)
+
+    def test_the_run_is_not_declared_ready_while_a_placeholder_is_left(self):
+        plan = (ROOT / "docs" / "implementation-plan.md").read_text(encoding="utf-8")
+        status = re.search(r"\*\*Real-site run status: ([^*.]+)\.?\*\*", plan)
+        self.assertIsNotNone(status, "the plan has no 'Real-site run status' line")
+        value = status.group(1).strip().lower()
+        self.assertIn(value, ("not ready", "ready"))
+        if value == "ready":
+            for name in ("docs/support/SETUP-service-accounts.md", "docs/security-notes.md"):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                self.assertNotIn(self.PLACEHOLDER, text, f"{name} still has a placeholder, but the real-site run is declared ready")
 
     def test_the_guide_does_not_contain_a_real_looking_secret(self):
         text = GUIDE.read_text(encoding="utf-8")
@@ -97,7 +195,7 @@ class SelfCheckApp(unittest.TestCase):
         self._saved = app_module.settings
         app_module.settings = Settings(self.dir, gateway=site.gateway)
         self.addCleanup(setattr, app_module, "settings", self._saved)
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
 
     def run_check(self, which):
         r = self.client.post(f"/api/selfcheck/{which}", json={})

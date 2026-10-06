@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="api-token" content="{{ api_token }}">
   <title>Self-check</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
@@ -40,6 +41,7 @@
   <p class="hint">Creating anything in Jira is never part of a check. Do that on the <a href="/setup">Setup</a> page. Problems? See the <a href="/help/setup">Setup guide</a>.</p>
 </main>
 
+<script src="{{ url_for('static', filename='api.js') }}"></script>
 <script src="{{ url_for('static', filename='selfcheck.js') }}"></script>
 </body>
 </html>

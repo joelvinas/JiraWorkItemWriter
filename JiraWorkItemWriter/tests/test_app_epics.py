@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 from adf import adf_to_text, field_to_adf  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
@@ -49,7 +50,7 @@ class EpicsApp(unittest.TestCase):
         self._saved = app_module.settings
         app_module.settings = Settings(self.dir, gateway=site.gateway)
         self.addCleanup(setattr, app_module, "settings", self._saved)
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
         if cache:
             with JiraClient(Credentials("writer", WRITER_EMAIL, TOKEN, CLOUD_ID), gateway=site.gateway, sleep=lambda s: None) as c:
                 (self.dir / "field_ids.json").write_text(json.dumps(cache_from(discover(c, trash_config()))), encoding="utf-8")

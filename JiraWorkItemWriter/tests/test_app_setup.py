@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import ADMIN_EMAIL, WRITER_EMAIL, the_users_site  # noqa: E402
 from settings import Settings  # noqa: E402
@@ -43,7 +44,7 @@ class SetupApp(unittest.TestCase):
         self._saved = app_module.settings
         app_module.settings = Settings(self.dir, gateway=self.site.gateway)
         self.addCleanup(setattr, app_module, "settings", self._saved)
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
 
     def plan(self):
         return self.client.post("/api/setup/plan", json={})

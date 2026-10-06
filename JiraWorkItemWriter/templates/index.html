@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="api-token" content="{{ api_token }}">
   <title>Stories</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
@@ -223,6 +224,7 @@
   </form>
 </dialog>
 
+<script src="{{ url_for('static', filename='api.js') }}"></script>
 <script src="{{ url_for('static', filename='stories.js') }}"></script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
