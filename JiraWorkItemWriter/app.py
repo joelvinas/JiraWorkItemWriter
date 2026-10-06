@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import functools
+import hmac
 import re
+import secrets
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -52,10 +54,64 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True  # a local tool: edits to pages show 
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0  # and the browser rechecks CSS and scripts each time
 
 
+HOST = "127.0.0.1"  # the server listens here and nowhere else: it holds your Jira credentials
+LOCAL_NAMES = ("127.0.0.1", "localhost")
+TOKEN_HEADER = "X-JWI-Token"
+STALE_PAGE = "This page is from an earlier session of the app. Reload it."  # the same words static/api.js looks for
+REFUSED = "This request was refused: it did not come from this app's own page."
+app.config["API_TOKEN"] = secrets.token_urlsafe(32)  # new on every start; only the app's own pages are handed it
+app.debug = False  # never from FLASK_DEBUG: debug mode serves an interactive debugger and reloads the code
+
+
+def _refuse(status: int, message: str):
+    return jsonify(ok=False, error=message), status
+
+
+@app.before_request
+def protect():
+    """Who may talk to this app. It is for the browser tab the app itself serves, on this machine, and nothing else.
+
+    * Host (every request, pages too): only 127.0.0.1 or localhost, on the real port. This is what stops a web page that
+      has re-pointed its own name at this machine ("DNS rebinding"): its Host is its own name, so it is refused, and it
+      can never read a page that holds the token.
+    * Origin and Sec-Fetch-Site (every request that is not a GET or HEAD): when the browser says where the request came
+      from, it must be this app's own page.
+    * Token (every /api route, any method): the per-run token the app put in its own pages, sent as X-JWI-Token. A page
+      from an earlier run has an old token, so it is told to reload.
+    The token does not stop other programs on this computer: anything local can fetch a page and read it.
+    """
+    if app.debug:
+        return _refuse(500, "Debug mode is on, which is never allowed here: it would serve an interactive debugger.")
+    port = settings.port()
+    hosts = {n for name in LOCAL_NAMES for n in (name, f"{name}:{port}")}
+    if request.host.lower() not in hosts:
+        return _refuse(403, REFUSED)
+    if request.method not in ("GET", "HEAD"):
+        origin = request.headers.get("Origin")
+        if origin is not None and origin.lower() not in {f"http://{name}:{port}" for name in LOCAL_NAMES}:
+            return _refuse(403, REFUSED)
+        if request.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
+            return _refuse(403, REFUSED)
+    if request.path.startswith("/api/"):
+        sent = request.headers.get(TOKEN_HEADER, "")
+        if not hmac.compare_digest(sent.encode("utf-8"), app.config["API_TOKEN"].encode("utf-8")):
+            return _refuse(403, STALE_PAGE)
+    return None
+
+
+@app.context_processor
+def hand_out_the_token():
+    """Every page gets the token in its own HTML (a meta tag), never from a static file."""
+    return {"api_token": app.config["API_TOKEN"]}
+
+
 @app.after_request
-def no_stale_pages(response):
+def safe_responses(response):
     if request.path.startswith("/static/") or response.mimetype == "text/html":
-        response.headers["Cache-Control"] = "no-cache"
+        response.headers["Cache-Control"] = "no-cache"  # a cached page could carry an old token
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"  # no other site may frame this app
     return response
 
 
@@ -795,4 +851,4 @@ def send():
 
 if __name__ == "__main__":
     # Bound to localhost on purpose: the app holds your Jira credentials.
-    app.run(host="127.0.0.1", port=settings.port(), debug=False)
+    app.run(host=HOST, port=settings.port(), debug=False, use_reloader=False)

@@ -14,3 +14,8 @@ workitems.db-journal
 workitems.db-wal
 workitems.db-shm
 output/
+field_ids.json.tmp
+workitems.db.*
+workitems-*.db
+*.bak
+backups/

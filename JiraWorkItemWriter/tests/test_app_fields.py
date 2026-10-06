@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID, FakeJira  # noqa: E402
 from settings import Settings  # noqa: E402
 from test_field_discovery import SAVED, field_list, trash, trash_config  # noqa: E402
@@ -38,7 +39,7 @@ class FieldsApp(unittest.TestCase):
         self._saved = app_module.settings
         app_module.settings = Settings(self.dir, gateway=self.fake.gateway)
         self.addCleanup(setattr, app_module, "settings", self._saved)
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
 
     def check(self):
         return self.client.post("/api/fields/check", json={})

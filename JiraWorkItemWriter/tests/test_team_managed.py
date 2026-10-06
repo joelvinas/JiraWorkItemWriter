@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 import field_setup  # noqa: E402
 from epic_flow import jql_quote, find_issues  # noqa: E402
 from field_discovery import (  # noqa: E402
@@ -529,7 +530,7 @@ class TheCreateGate(DiscoveryCase):
 # ---------------------------------------------------------------------------------------- the guide
 class TheGuide(unittest.TestCase):
     def setUp(self):
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
         self.text = GUIDE.read_text(encoding="utf-8")
 
     def test_the_page_renders_the_file(self):

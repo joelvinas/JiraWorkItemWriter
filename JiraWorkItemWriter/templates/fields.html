@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="api-token" content="{{ api_token }}">
   <title>Field check</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
@@ -39,6 +40,7 @@
   <p class="hint">A missing field is created on the <a href="/setup">Setup</a> page or by hand in Jira. On a team-managed project, add it to the issue type's layout: see the <a href="/help/team-managed">team-managed guide</a>. Problems signing in? See the <a href="/help/setup">Setup guide</a> (docs/support/SETUP-service-accounts.md).</p>
 </main>
 
+<script src="{{ url_for('static', filename='api.js') }}"></script>
 <script src="{{ url_for('static', filename='fields.js') }}"></script>
 </body>
 </html>

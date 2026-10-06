@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import app as app_module  # noqa: E402
+from clients import api_client  # noqa: E402
 from settings import Settings  # noqa: E402
 
 EMAIL = "story-writer-bot@serviceaccount.atlassian.com"
@@ -70,7 +71,7 @@ class SendThroughGateway(unittest.TestCase):
         self._saved = app_module.settings
         app_module.settings = Settings(self.dir, gateway=self.gateway)
         self.addCleanup(setattr, app_module, "settings", self._saved)
-        self.client = app_module.app.test_client()
+        self.client = api_client(app_module.app)
 
     def send(self, payload=None):
         return self.client.post(

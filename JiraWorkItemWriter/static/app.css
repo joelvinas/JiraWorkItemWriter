@@ -333,3 +333,7 @@ button.mode { background: transparent; color: var(--ink); border: 1px solid var(
 button.mode[aria-pressed="true"] { background: var(--viridian); color: #fff; border-color: var(--viridian); }
 #sConfirmBodies { max-height: 18rem; overflow: auto; margin: 0.6rem 0; }
 #sConfirmBodies pre.code { background: #000; color: #fff; padding: 0.7rem; font: 0.8rem/1.4 var(--mono); white-space: pre-wrap; margin: 0; }
+
+/* ---- a page left open from an earlier run ---- */
+#sessionBanner { position: sticky; top: 0; z-index: 50; display: flex; gap: 0.8rem; align-items: center; justify-content: center; padding: 0.6rem 1rem; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+#sessionBanner[hidden] { display: none; }
