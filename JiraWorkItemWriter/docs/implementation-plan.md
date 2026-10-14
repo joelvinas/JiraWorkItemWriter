@@ -53,7 +53,7 @@ Differences from the plan:
 - An earlier run did the same chain on `/rest/api/2` and also succeeded (TRASH-1 to -3). v2 is no longer used.
 - Note for later phases: the key (`TRASH-4`) and the issue id (`10005`) differ, as the ADR assumed.
 - **Field formats verified live** (TRASH-7 to -9): Jira kept the `gherkin` and `markdown` code-block language tags; `markdown-rendered` came back as a real table (header row plus 3 body rows, inline code and bold intact); the Implementation Prompt stayed raw text with its embedded table untouched.
-- The test issues (TRASH-1 to -9, titled "[phase-2 live check] ..." and "[v3 live check] ...") remain in TRASH; the writer cannot delete them. Live write tests are for development and are to be dropped once the working version is accepted.
+- The test issues (TRASH-1 to -9, titled "[phase-2 live check] ..." and "[v3 live check] ...") remain in TRASH; the app has no code that deletes them, and whether the writer account could is unverified. Live write tests are for development and are to be dropped once the working version is accepted.
 
 New `jira_client.py`, ported from the Checker's `Jira` and `JiraError`.
 - Constructor takes a credentials dict. Builds `https://api.atlassian.com/ex/jira/{cloudId}` + `/rest/api/N` with Basic auth. Supports the base-URL fallback only if you want classic tokens; otherwise drop it (ask in review).
@@ -406,7 +406,7 @@ The target site is team-managed, and the app creates and edits only Epics and St
 
 ## Phase 12: Documentation and clean-up
 
-- Rewrite `README` to match the ADR (README v5 is provisional). Fix the disagreement table items.
+- ~~Rewrite `README` to match the ADR (README v5 is provisional). Fix the disagreement table items.~~ **Done (awaiting commit):** `README.md` is written, with `tests/test_readme.py` (links and anchors, names that exist, no volatile facts, no real addresses or secrets, no copy of the setup guide, and "not ready" only while the status line below says so). It links to the setup guide's first-run checklist, backup section and troubleshooting, and to the security notes and the ADR, and does not repeat them.
 - Update the Epic Generation and Mise prompts (outside this repo) per the ADR table: key format, `proposed_key`, real-key `parent`, the removed ask-the-human rule.
 - ~~Regenerate `epics.yaml` with the new key format and Epic-02's missing note.~~ **Closed:** the 20 Epics were created from the regenerated file in the new key format (the missing notes are intentionally null).
 - Final pass: confirm `.gitignore` covers every local file and run the whole test suite. (`X-TBD-n` and the old placeholder input were removed in Phase 11.)
@@ -436,17 +436,17 @@ The target site is team-managed, and the app creates and edits only Epics and St
   4. Run the Field check and the Self-check.
   5. Use a `config.json` that lists **only** the target project, so no write can land in another one.
 - **Back up `workitems.db` before each real session** (a documented step in the README and the setup guide). It is the only record of the key map, and Story adoption is not built, so a lost database cannot be recovered by matching what is already in Jira.
-- **External review** is a gate after the hardening, the security notes and the **ADR refresh**, and before any real site (arranged by the project owner). **The review package is the security notes (`docs/security-notes.md`), the refreshed ADR and the setup guide (`docs/support/SETUP-service-accounts.md`).** The README follows the review.
+- **External review** is a gate after the hardening, the security notes and the **ADR refresh**, and before any real site (arranged by the project owner). **The review package is the security notes (`docs/security-notes.md`), the refreshed ADR, the setup guide (`docs/support/SETUP-service-accounts.md`) and the README.**
 - **Order of work (chosen by the project owner, revised):**
   1. Hardening: the write-route protection first, then an audit of the bind address, YAML loading, logs and trace contents, dependencies and the batch file. *(done)*
   2. Reset local state before any real site; the final `.gitignore` and whole-suite pass; the first-run checklist, the backup step and the external review gate. *(done)*
   3. `docs/security-notes.md`. *(drafted; corrections of the project owner applied)*
   4. **The ADR refresh (#10)**, before the review. *(done; awaiting the owner's review)*
-  5. External review (package: the security notes, the refreshed ADR, the setup guide).
-  6. The README.
+  5. **The README.** *(done; awaiting commit)* It comes before the review so the reviewer reads it first.
+  6. External review (package: the security notes, the refreshed ADR, the setup guide and the README).
   7. Epic description line breaks, decided before the real run.
   8. The app-side Mise spec items, before the first real Story run.
-  9. Later: route `/api/send` through the Jira client (it uses a direct `requests.put` today, so the client's retry rules do not apply; decision 1), the other three link types, a link removed by a person, the forget button and Stories-list flag, the "Unsaved changes" label, the stale-server indicator, and the attachment feature if it goes ahead.
+  9. Later: capture the port once at startup (the Host check reads `PORT` on every request while the server keeps listening on the port it started with, so editing `PORT` while the app runs makes every request fail the Host check; the README already says to restart after changing it), route `/api/send` through the Jira client (it uses a direct `requests.put` today, so the client's retry rules do not apply; decision 1), the other three link types, a link removed by a person, the forget button and Stories-list flag, the "Unsaved changes" label, the stale-server indicator, and the attachment feature if it goes ahead.
 - **Write-route protection (built, Phase 12 step 1).** The app is only for the browser tab it serves itself, on this machine:
   - **Host** (every request, pages and static files too): only `127.0.0.1` or `localhost`, with the real port (`PORT` in `.env.writer`, default 5000) or none; anything else is refused with 403. This is what stops DNS rebinding (a web page that re-points its own name at this machine): its Host is its own name, so it is refused and can never read a page that holds the token.
   - **Origin and Sec-Fetch-Site** (every request that is not a GET or HEAD): when the browser says where the request came from, it must be this app's own page (`Origin` of `http://127.0.0.1:PORT` or `http://localhost:PORT`; `Sec-Fetch-Site` of `same-origin` or `none`).
@@ -510,14 +510,14 @@ The target site is team-managed, and the app creates and edits only Epics and St
   - It needs a **multipart POST to `/rest/api/3/issue/{key}/attachments`** with the header `X-Atlassian-Token: no-check` (and the file in a multipart field named `file`), which the JSON-only Jira client (`jira_client.py`) does not do today. It also needs: a gate, a duplicate guard, snapshot handling, an entry in the route table and an entry in the security notes. Atlassian lists the project permissions Browse Projects and Create attachments for it; the token scope is untested (`write:jira-work` may already cover it; `write:attachment:jira` is the granular scope).
   - **Open question for the project owner before any design: which tickets, Epic, Story or both?**
 - **Security notes (#7) drafted, then corrected by the project owner's review (done):** the admin-credential wording is accurate everywhere outside the ADR (the accounts guide table, the `admin_client` docstring) with `tests/test_admin_credential.py` asserting that the Epic and Story flows, their routes and their helper modules never reference `admin()` or `admin_client()`; writer rights are separated (no site-level admin scopes, seen in Phase 10b; effectively a space administrator in DROP through its Access setting, seen in Phase 12); deleting is **unverified** (not presented as a control) with Atlassian's scope list cited; `write:attachment:jira` is recorded as reserved for a planned feature and not advised away; a leaked token reaches every space the account can edit; the console log is cited from the owner's three-line excerpt; `pip-audit` 2.10.1 was re-run on 2026-10-05 at 21:17 in a throwaway virtual environment (deleted) with no known vulnerabilities; and `tests/test_security_notes.py` checks that every `[code: file]` tag names a file that exists. Final count of `[assumed]` claims: **5**.
-- **Pre-real-site review** (before the tool is pointed at the target site):
-  - Bind to `127.0.0.1` only, and confirm it in the start script and in `app.run`.
-  - Add a `Host` or `Origin` check, or a per-run token, on every route that writes to Jira or to disk (create, update, send, setup apply, adopt/merge/decline, export with `write`).
-  - Use `yaml.safe_load` everywhere YAML is read, and check no other loader is used.
-  - Review what the logs and `jira_trace*.jsonl` contain: no credentials, tokens, cloud id or issue text that should not be kept.
-  - Pin the dependencies in `requirements.txt` and run a dependency audit.
-  - Confirm the batch file really stops the server (no orphaned process left listening).
-  - Write `docs/security-notes.md` for the reviewer: what the app can do, with which scopes, what it stores, and the checks above.
+- **Pre-real-site review** (before the tool is pointed at the target site). **Every item below is done** (Phase 12 step 1 and the security notes); where each is recorded:
+  - ~~Bind to `127.0.0.1` only, and confirm it in the start script and in `app.run`.~~ **Done.** `app.run(host=HOST, ...)` with `HOST` fixed to `127.0.0.1`, and `start.bat` runs `app.py`. Recorded in "Write-route protection" above and in the security notes, sections 2 and 4 (`tests/test_app_protection.py`).
+  - ~~Add a `Host` or `Origin` check, or a per-run token, on every route that writes to Jira or to disk.~~ **Done, and stronger:** Host on every request, Origin and Sec-Fetch-Site on every non-GET, and the token on every `/api` route. Recorded in "Write-route protection" above and in the security notes, section 4.
+  - ~~Use `yaml.safe_load` everywhere YAML is read, and check no other loader is used.~~ **Done.** Security notes, section 6.
+  - ~~Review what the logs and `jira_trace*.jsonl` contain.~~ **Done.** The app writes no log or trace file; the trace is a development option, git-ignored. Security notes, section 5; the console log was seen only as a three-line excerpt (section 10).
+  - ~~Pin the dependencies in `requirements.txt` and run a dependency audit.~~ **Done.** "Dependencies are pinned" above, and the security notes, section 8 (versions and the audit result are kept there only).
+  - ~~Confirm the batch file really stops the server.~~ **Done, checked by the project owner** ("Server stops when the window closes" above; the setup guide's "Starting and stopping the app").
+  - ~~Write `docs/security-notes.md` for the reviewer.~~ **Done.** `docs/security-notes.md`, with `tests/test_security_notes.py`.
 
 ## Dependencies between phases
 

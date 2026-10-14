@@ -215,7 +215,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 - The Checker's `Test_1/2/3.bat` became the Self-check page: the installation check, the admin check (read-only) and the writer check. Writing is the Setup page.
 - Epics get edited by the tool after creation (decision 4). The snapshot comparison (the overwrite guard) is what keeps a human's Jira edits from being silently lost.
 - `relative_complexity_note` is visible in Jira. The Mise agent still ignores it per its spec, even though the exported per-Epic file carries it.
-- `epics.yaml` is regenerated in the new key format. The Epic Generation prompt and the Mise spec are being updated by the project owner. The README does not exist yet and is to be written.
+- `epics.yaml` is regenerated in the new key format. The Epic Generation prompt and the Mise spec are being updated by the project owner. The README now exists (`README.md`); it links to the setup guide's first-run checklist instead of repeating it.
 - The Checker's `jira_trace_*.jsonl` and `.env.*` files contain site data and credentials. They must not move into this repo's history.
 - The app is protected against other websites and DNS rebinding but not against other programs on the computer (decision 17), runs on a development server (decision 18), and keeps full text in an unencrypted local database that needs a backup before each real session and a reset before a real site.
 
@@ -255,7 +255,7 @@ Verified results are in the plan's live results, not repeated here.
 6. Anything on a real company site: only the two sandbox projects were used.
 
 ## Open questions
-1. **README:** none exists yet; one is to be written, and it should reuse the real-site first-run checklist in the setup guide.
+1. **README:** it now exists and links to the setup guide's real-site first-run checklist, backup section and troubleshooting instead of copying them. It is revisited when the real-site run status changes.
 2. **The Epic Generation prompt and the Mise spec:** being updated by the project owner, for the items in "Mise and Epic Generation changes" (key format, real-key `parent`, `proposed_key`, the link-type table and the dependency wording).
 3. **Epic text line breaks:** change the producing prompt, or reflow in the converter (decision 11).
 4. **Attaching the source YAML to Jira issues:** planned; which tickets (Epic, Story or both) is to be decided before any design.
@@ -273,3 +273,4 @@ This pass brought the ADR in line with what was built through the end of Phase 1
 - **Order only:** the decisions are now in ascending order (8 and 9 swapped places, 10 moved before 11); no number changed, so references from other documents still point at the right decision.
 - **Known limits** now list accepted limits and unverified items only; verified results are in the plan. Volatile facts (counts, versions, audit results) are left to `docs/security-notes.md` and the plan.
 - **Open questions** were brought up to date; Status and Date are unchanged.
+- **README:** it now exists, so the Consequences line and open question 1 say so (the rest of the ADR is unchanged).

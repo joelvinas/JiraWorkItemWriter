@@ -238,5 +238,50 @@ class SiteAndStatus(TempDirCase):
         self.assertIn(".env.writer", status["writer_error"])
 
 
+class EditsTakeEffectWithoutARestart(TempDirCase):
+    """The README says a change to .env.writer, .env.admin or config.json needs no restart. Settings reads the files
+    (dotenv_values and json) on every call and keeps nothing, and neither this test nor the code reloads anything."""
+
+    def test_a_new_writer_token_is_read_by_the_same_settings_object(self):
+        self.write(".env.writer", env_text("w@x.y", "first-token"))
+        settings = Settings(self.dir)
+        self.assertEqual(settings.writer().token, "first-token")
+        self.write(".env.writer", env_text("w@x.y", "second-token"))
+        self.assertEqual(settings.writer().token, "second-token")
+
+    def test_a_new_admin_token_is_read_by_the_same_settings_object(self):
+        self.write(".env.writer", env_text("w@x.y", WRITER_TOKEN))
+        self.write(".env.admin", env_text("a@x.y", "first-admin"))
+        settings = Settings(self.dir)
+        self.assertEqual(settings.admin().token, "first-admin")
+        self.write(".env.admin", env_text("a@x.y", "second-admin"))
+        self.assertEqual(settings.admin().token, "second-admin")
+
+    def test_a_changed_config_is_read_by_the_same_settings_object(self):
+        case = Config()
+        settings = Settings(self.dir)
+        self.write("config.json", json.dumps(case.base()))
+        self.assertEqual(list(settings.config()["projects"]), ["TRASH"])
+        changed = case.base(projects={"OTHER": {"issue_types": {"Epic": ["Phase", "Notes"]}}})
+        changed["fields"]["Phase"]["description"] = "changed"
+        self.write("config.json", json.dumps(changed))
+        self.assertEqual(list(settings.config()["projects"]), ["OTHER"])
+        self.assertEqual(settings.config()["fields"]["Phase"]["description"], "changed")
+
+    def test_the_environment_is_not_involved(self):
+        self.write(".env.writer", env_text("w@x.y", "env-check-token"))
+        before = dict(os.environ)
+        Settings(self.dir).writer()
+        self.assertEqual(dict(os.environ), before)  # nothing was loaded into the process, so nothing can go stale
+
+    def test_the_port_is_read_on_every_call_too(self):
+        """Why the README says to restart after editing PORT: the server binds once, but this value moves."""
+        self.write(".env.writer", env_text("w@x.y", WRITER_TOKEN, extra="PORT=5001\n"))
+        settings = Settings(self.dir)
+        self.assertEqual(settings.port(), 5001)
+        self.write(".env.writer", env_text("w@x.y", WRITER_TOKEN, extra="PORT=5002\n"))
+        self.assertEqual(settings.port(), 5002)
+
+
 if __name__ == "__main__":
     unittest.main()

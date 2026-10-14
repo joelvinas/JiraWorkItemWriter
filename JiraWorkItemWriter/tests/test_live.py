@@ -1,7 +1,7 @@
 """Live checks against the real (disposable) Jira, as the writer service account, on REST API v3.
 
 Skipped unless RUN_LIVE=1. The write tests also need RUN_LIVE_WRITE=1, because they
-create issues in the first project listed in config.json and the writer cannot delete them.
+create issues in the first project listed in config.json, and the app has no code to delete them (whether the writer account could is unverified).
 
     set RUN_LIVE=1&& set RUN_LIVE_WRITE=1&& python -m unittest tests.test_live -v
 
