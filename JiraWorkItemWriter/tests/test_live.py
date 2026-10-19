@@ -24,10 +24,10 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from adf import adf_to_text, comparable, field_to_adf, find_nodes, text_to_adf  # noqa: E402
-from field_discovery import cache_from, discover  # noqa: E402
-from jira_client import JiraClient, JiraError  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.adf import adf_to_text, comparable, field_to_adf, find_nodes, text_to_adf  # noqa: E402
+from jwi.fields.field_discovery import cache_from, discover  # noqa: E402
+from jwi.access.jira_client import JiraClient, JiraError  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 
 LIVE = os.environ.get("RUN_LIVE") == "1"
 WRITE = LIVE and os.environ.get("RUN_LIVE_WRITE") == "1"
@@ -132,9 +132,9 @@ class LiveReadOnly(unittest.TestCase):
 
     def test_snapshots_are_stable_on_a_real_issue(self):
         """Record the managed fields of a real issue, read it again, and compare: no change, and nothing out of scope recorded."""
-        from field_discovery import ids_for, load_cache
-        from store import Store
-        import snapshots
+        from jwi.fields.field_discovery import ids_for, load_cache
+        from jwi.core.store import Store
+        from jwi.flows import snapshots
         found = self.client.get("/search/jql", jql=f"project = {self.project} AND issuetype = Story ORDER BY created DESC", maxResults=1, fields="summary")
         if not found.get("issues"):
             self.skipTest("no Story in the project to look at")
@@ -277,9 +277,9 @@ class LiveWrite(unittest.TestCase):
 
     def test_the_guard_catches_a_persons_edit_and_ignores_a_comment(self):
         """The whole point of the snapshot tables, on a real Epic: edit, comment, guard, write, re-baseline."""
-        import snapshots
-        from field_discovery import ids_for, load_cache
-        from store import Store
+        from jwi.flows import snapshots
+        from jwi.fields.field_discovery import ids_for, load_cache
+        from jwi.core.store import Store
         c = self.client
         ids = ids_for(load_cache(Settings(ROOT).field_ids_path) or discover_cache(c, self.config), self.project, "Epic")
         text = EPIC["description"]

@@ -9,7 +9,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from adf import (  # noqa: E402
+from jwi.core.adf import (  # noqa: E402
     CODEBLOCK,
     FORMATS,
     PARAGRAPHS,

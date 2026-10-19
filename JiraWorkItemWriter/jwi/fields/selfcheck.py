@@ -19,9 +19,9 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from settings import SettingsError, Settings, read_config, read_credentials
-from field_discovery import NEXT_GEN, STYLE_WORDS
-from store import Store, StoreError
+from jwi.core.settings import SettingsError, Settings, read_config, read_credentials
+from jwi.fields.field_discovery import NEXT_GEN, STYLE_WORDS
+from jwi.core.store import Store, StoreError
 
 OK, WARN, FAIL, SKIPPED = "ok", "warn", "fail", "skipped"
 MIN_PYTHON = (3, 9)

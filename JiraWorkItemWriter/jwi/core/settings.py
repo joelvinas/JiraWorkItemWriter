@@ -16,7 +16,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from adf import FORMATS
+from jwi.core.adf import FORMATS
 
 GATEWAY = "https://api.atlassian.com/ex/jira"
 REQUIRED = ("JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_CLOUD_ID")

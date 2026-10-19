@@ -29,7 +29,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from jira_client import JiraClient, JiraError
+from jwi.access.jira_client import JiraClient, JiraError
 
 CLASSIC, NEXT_GEN = "classic", "next-gen"  # Jira's names for company-managed and team-managed projects
 STYLE_WORDS = {CLASSIC: "company-managed", NEXT_GEN: "team-managed"}

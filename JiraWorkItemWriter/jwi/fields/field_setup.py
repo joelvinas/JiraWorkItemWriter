@@ -26,8 +26,8 @@ How it works
 
 from __future__ import annotations
 
-from field_discovery import NEXT_GEN, discover, problem_text, referenced_fields, screen_contents, team_checklist
-from jira_client import JiraClient, JiraError
+from jwi.fields.field_discovery import NEXT_GEN, discover, problem_text, referenced_fields, screen_contents, team_checklist
+from jwi.access.jira_client import JiraClient, JiraError
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
 DEFAULT_SEARCHERS = {f"{CF}:textfield": f"{CF}:textsearcher", f"{CF}:textarea": f"{CF}:textsearcher"}

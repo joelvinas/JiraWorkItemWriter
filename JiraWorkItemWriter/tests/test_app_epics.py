@@ -15,12 +15,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
-from adf import adf_to_text, field_to_adf  # noqa: E402
+from jwi.core.adf import adf_to_text, field_to_adf  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
-from field_discovery import cache_from, discover  # noqa: E402
-from jira_client import JiraClient  # noqa: E402
-from settings import Credentials, Settings  # noqa: E402
+from jwi.fields.field_discovery import cache_from, discover  # noqa: E402
+from jwi.access.jira_client import JiraClient  # noqa: E402
+from jwi.core.settings import Credentials, Settings  # noqa: E402
 from test_epic_flow import epic_dict  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 

@@ -28,15 +28,15 @@ from typing import Any
 
 import requests
 
-import keys
-import snapshots
-from adf import adf_to_text
-from field_discovery import NEXT_GEN, discover, problem_text
-from fieldmap import fields_for
-from intake import Epic, EpicFile
-from jira_client import JiraClient, JiraError
-from jira_payload import StoryFileError, fields_from
-from store import Store, StoreError, canonical_json, value_hash
+from jwi.core import keys
+from jwi.flows import snapshots
+from jwi.core.adf import adf_to_text
+from jwi.fields.field_discovery import NEXT_GEN, discover, problem_text
+from jwi.access.fieldmap import fields_for
+from jwi.flows.intake import Epic, EpicFile
+from jwi.access.jira_client import JiraClient, JiraError
+from jwi.access.jira_payload import StoryFileError, fields_from
+from jwi.core.store import Store, StoreError, canonical_json, value_hash
 
 EPIC_TYPE = "Epic"
 SHOW_CHARS = 300

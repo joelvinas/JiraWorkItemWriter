@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import jira_payload  # noqa: E402
-from adf import adf_to_text, find_nodes  # noqa: E402
-from fieldmap import fields_for  # noqa: E402
-from jira_payload import (  # noqa: E402
+from jwi.access import jira_payload  # noqa: E402
+from jwi.core.adf import adf_to_text, find_nodes  # noqa: E402
+from jwi.access.fieldmap import fields_for  # noqa: E402
+from jwi.access.jira_payload import (  # noqa: E402
     StoryFileError,
     build_payload,
     fields_from,

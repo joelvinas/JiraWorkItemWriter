@@ -15,8 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
-from adf import adf_to_text, comparable
-from store import BASELINE_EVENTS, SnapshotRecord, Store, canonical_json, value_hash
+from jwi.core.adf import adf_to_text, comparable
+from jwi.core.store import BASELINE_EVENTS, SnapshotRecord, Store, canonical_json, value_hash
 
 SYSTEM_FIELDS = ("summary", "description", "parent")
 

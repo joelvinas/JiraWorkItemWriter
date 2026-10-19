@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import settings  # noqa: E402
+from jwi.core import settings  # noqa: E402
 
 RULES = [line.strip() for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
 
@@ -50,7 +50,7 @@ LOCAL = [
 # Files that belong in the repository: if one of these were ignored, it would silently be missing from a clone.
 TRACKED = [
     ".env.example", "config.example.json", "field_map.json", "requirements.txt", "start.bat", "install.bat", ".gitignore",
-    "app.py", "story_flow.py", "static/api.js", "static/app.css", "templates/index.html",
+    "app.py", "jwi/flows/story_flow.py", "static/api.js", "static/app.css", "templates/index.html",
     "docs/implementation-plan.md", "docs/support/SETUP-service-accounts.md", "docs/adr/0001-integrate-jirafieldchecker.md",
     "samples/epics.yaml", "tests/fixtures/field_ids.trash.json", "tests/test_app_protection.py",
 ]

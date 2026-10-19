@@ -28,14 +28,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-import keys
-import snapshots
-from adf import adf_to_text, comparable
-from epic_flow import EpicFlow, _same_summary, find_issues, label_for, show
-from intake import Epic, EpicFile
-from jira_client import JiraError
-from jira_payload import StoryFileError, fields_from
-from store import canonical_json
+from jwi.core import keys
+from jwi.flows import snapshots
+from jwi.core.adf import adf_to_text, comparable
+from jwi.flows.epic_flow import EpicFlow, _same_summary, find_issues, label_for, show
+from jwi.flows.intake import Epic, EpicFile
+from jwi.access.jira_client import JiraError
+from jwi.access.jira_payload import StoryFileError, fields_from
+from jwi.core.store import canonical_json
 
 SAME, FORMATTING, REFERENCES, DIFFERENT = "same", "formatting only", "references only", "different"
 MATCHABLE = (SAME, FORMATTING, REFERENCES)

@@ -17,7 +17,7 @@ import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID, FakeJira  # noqa: E402
 from fake_site import WRITER_EMAIL, complete_site  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 from test_app_epics import THREE, TOKEN, EpicsApp  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
@@ -108,8 +108,8 @@ class NothingIsCapturedAtImport(unittest.TestCase):
         self.assertEqual(set(vars(Settings(ROOT))), {"base_dir", "gateway"})
 
     def test_no_module_level_value_in_the_app_is_a_client_or_credentials(self):
-        from jira_client import JiraClient
-        from settings import Credentials
+        from jwi.access.jira_client import JiraClient
+        from jwi.core.settings import Credentials
         for name, value in vars(app_module).items():
             self.assertNotIsInstance(value, (JiraClient, Credentials), name)
 

@@ -10,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import ADMIN_EMAIL, CF, WRITER_EMAIL, JiraSite, the_users_site  # noqa: E402
-from field_discovery import discover  # noqa: E402
-from field_setup import apply, plan  # noqa: E402
-from jira_client import JiraClient  # noqa: E402
-from settings import Credentials  # noqa: E402
+from jwi.fields.field_discovery import discover  # noqa: E402
+from jwi.fields.field_setup import apply, plan  # noqa: E402
+from jwi.access.jira_client import JiraClient  # noqa: E402
+from jwi.core.settings import Credentials  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 NEW_FIELDS = ["Phase", "Document Section Reference", "Relative Complexity Note", "Acceptance Criteria",
@@ -205,14 +205,14 @@ class WhenTheFieldListLagsBehind(SetupCase):
         self.assertTrue(self.writer_ok())
 
     def test_a_non_admin_falls_back_to_the_plain_list(self):
-        from field_setup import known_fields
+        from jwi.fields.field_setup import known_fields
         self.open(the_users_site(admin_enabled=False))
         names = {f["name"] for f in known_fields(self.admin, self.config)}
         self.assertIn("Implementation Prompt", names)
         self.assertNotIn("Phase", names)
 
     def test_known_fields_asks_by_name_and_finds_only_exact_matches_downstream(self):
-        from field_setup import known_fields
+        from jwi.fields.field_setup import known_fields
         site = self.open(JiraSite())
         site.add_field("Phase (old copy)", f"{CF}:textfield")  # a substring hit from /field/search
         listed = {f["name"] for f in known_fields(self.admin, self.config)}

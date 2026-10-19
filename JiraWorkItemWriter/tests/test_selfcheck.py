@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import selfcheck  # noqa: E402
-from selfcheck import FAIL, OK, SKIPPED, WARN  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.fields import selfcheck  # noqa: E402
+from jwi.fields.selfcheck import FAIL, OK, SKIPPED, WARN  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 TOKEN = "s3cret-token-value"
@@ -115,7 +115,7 @@ class Installation(unittest.TestCase):
         self.assertTrue((self.dir / "workitems.db").is_file())
 
     def test_the_database_check_counts_what_is_in_it(self):
-        from store import Store
+        from jwi.core.store import Store
         store = Store(self.dir / "workitems.db")
         store.register_issue("epic:1", "@@Epic-01@@", "Epic", "TRASH", "TRASH-12", 10051)
         store.record_snapshot(10051, "TRASH-12", "created", {"summary": "x"})
@@ -134,7 +134,7 @@ class Installation(unittest.TestCase):
 
     def test_a_database_from_a_newer_version_fails_clearly(self):
         import sqlite3
-        from store import Store
+        from jwi.core.store import Store
         Store(self.dir / "workitems.db")
         conn = sqlite3.connect(self.dir / "workitems.db")
         conn.execute("PRAGMA user_version = 99")

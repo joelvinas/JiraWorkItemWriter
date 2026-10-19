@@ -13,18 +13,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import snapshots  # noqa: E402
-from adf import adf_to_text, field_to_adf  # noqa: E402
-from epic_flow import EpicFlow, check_gate, find_issues, label_for, show  # noqa: E402
+from jwi.flows import snapshots  # noqa: E402
+from jwi.core.adf import adf_to_text, field_to_adf  # noqa: E402
+from jwi.flows.epic_flow import EpicFlow, check_gate, find_issues, label_for, show  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
-from field_discovery import cache_from, discover  # noqa: E402
-from fieldmap import FieldMapError  # noqa: E402
-from intake import parse_epics  # noqa: E402
-from jira_client import JiraClient  # noqa: E402
-from jira_payload import load_field_map  # noqa: E402
-from settings import Credentials  # noqa: E402
-from store import Store  # noqa: E402
+from jwi.fields.field_discovery import cache_from, discover  # noqa: E402
+from jwi.access.fieldmap import FieldMapError  # noqa: E402
+from jwi.flows.intake import parse_epics  # noqa: E402
+from jwi.access.jira_client import JiraClient  # noqa: E402
+from jwi.access.jira_payload import load_field_map  # noqa: E402
+from jwi.core.settings import Credentials  # noqa: E402
+from jwi.core.store import Store  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 FIELD_MAP = load_field_map(ROOT / "field_map.json")
@@ -558,7 +558,7 @@ class WhenCreatingFails(FlowCase):
 
     def test_an_unreachable_jira_during_the_duplicate_check_raises_before_anything_is_sent(self):
         file = file_of(epic_dict(1))
-        with mock.patch("epic_flow.find_issues", side_effect=requests.ConnectionError()):
+        with mock.patch("jwi.flows.epic_flow.find_issues", side_effect=requests.ConnectionError()):
             with self.assertRaises(requests.ConnectionError):
                 self.create(file, 1)
         self.assertEqual(self.posts(), [])

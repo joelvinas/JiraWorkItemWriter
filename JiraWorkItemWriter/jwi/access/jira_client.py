@@ -22,7 +22,7 @@ from typing import Callable, Iterator
 
 import requests
 
-from settings import GATEWAY, Credentials
+from jwi.core.settings import GATEWAY, Credentials
 
 ATTEMPTS = 4
 TIMEOUT = 30

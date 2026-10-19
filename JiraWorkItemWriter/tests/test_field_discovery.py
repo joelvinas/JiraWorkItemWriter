@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_jira import CLOUD_ID, FakeJira  # noqa: E402
-from field_discovery import (  # noqa: E402
+from jwi.fields.field_discovery import (  # noqa: E402
     cache_from,
     context_covers,
     discover,
@@ -24,8 +24,8 @@ from field_discovery import (  # noqa: E402
     screen_contents,
     write_cache,
 )
-from jira_client import JiraClient  # noqa: E402
-from settings import Credentials, read_config  # noqa: E402
+from jwi.access.jira_client import JiraClient  # noqa: E402
+from jwi.core.settings import Credentials, read_config  # noqa: E402
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"
 SAVED = json.loads((ROOT / "tests" / "fixtures" / "field_ids.trash.json").read_text(encoding="utf-8"))

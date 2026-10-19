@@ -58,7 +58,7 @@ These return `401 Unauthorized; scope does not match` for the writer, in both pr
 
 and returns no per-issue-type report for DROP. Because of that one problem the whole result is `ok: false`, **so the cache `field_ids.json` is not written, and TRASH's good result is not saved either**. The Epics page then falls back to the earlier cache or rebuilds each time.
 
-The refusal is the only team-managed handling that exists (`field_discovery.py`, near line 150). Nothing else was reached, so these were **not exercised** for DROP: field lookup, issue-type resolution, createmeta comparison, create, edit.
+The refusal is the only team-managed handling that exists (`jwi/fields/field_discovery.py`, near line 150). Nothing else was reached, so these were **not exercised** for DROP: field lookup, issue-type resolution, createmeta comparison, create, edit.
 
 ## What differs from the assumptions in the plan
 

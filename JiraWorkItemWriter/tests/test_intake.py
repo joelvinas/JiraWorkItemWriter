@@ -7,8 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from intake import IntakeError, check_story_set, detect_level, parse_epics, parse_story_file  # noqa: E402
-from jira_payload import StoryFileError  # noqa: E402
+from jwi.flows.intake import IntakeError, check_story_set, detect_level, parse_epics, parse_story_file  # noqa: E402
+from jwi.access.jira_payload import StoryFileError  # noqa: E402
 
 EPIC_01 = (ROOT / "samples" / "proj-epic-01.yaml").read_text(encoding="utf-8")
 EXPORT = (ROOT / "samples" / "sample-export.yaml").read_text(encoding="utf-8")

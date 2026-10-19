@@ -13,18 +13,18 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import snapshots  # noqa: E402
-from adf import adf_to_text  # noqa: E402
-from epic_flow import EpicFlow, gone_message  # noqa: E402
+from jwi.flows import snapshots  # noqa: E402
+from jwi.core.adf import adf_to_text  # noqa: E402
+from jwi.flows.epic_flow import EpicFlow, gone_message  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import WRITER_EMAIL, complete_site  # noqa: E402
-from field_discovery import cache_from, discover  # noqa: E402
-from intake import IntakeError, parse_epics, parse_story_set  # noqa: E402
-from jira_client import JiraClient  # noqa: E402
-from jira_payload import load_field_map  # noqa: E402
-from settings import Credentials  # noqa: E402
-from store import Store, StoreError  # noqa: E402
-from story_flow import STANDARD_WORDS, StoryFlow, check_story_gate, describe_link, link_body, parent_key_of  # noqa: E402
+from jwi.fields.field_discovery import cache_from, discover  # noqa: E402
+from jwi.flows.intake import IntakeError, parse_epics, parse_story_set  # noqa: E402
+from jwi.access.jira_client import JiraClient  # noqa: E402
+from jwi.access.jira_payload import load_field_map  # noqa: E402
+from jwi.core.settings import Credentials  # noqa: E402
+from jwi.core.store import Store, StoreError  # noqa: E402
+from jwi.flows.story_flow import STANDARD_WORDS, StoryFlow, check_story_gate, describe_link, link_body, parent_key_of  # noqa: E402
 from test_epic_flow import epic_dict  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 

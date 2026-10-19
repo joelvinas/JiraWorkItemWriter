@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fake_jira import CLOUD_ID, FakeJira  # noqa: E402
-from jira_client import ATTEMPTS, JiraClient, JiraError  # noqa: E402
-from settings import Credentials  # noqa: E402
+from jwi.access.jira_client import ATTEMPTS, JiraClient, JiraError  # noqa: E402
+from jwi.core.settings import Credentials  # noqa: E402
 
 EMAIL = "story-writer-bot@serviceaccount.atlassian.com"
 TOKEN = "s3cret-writer-token"

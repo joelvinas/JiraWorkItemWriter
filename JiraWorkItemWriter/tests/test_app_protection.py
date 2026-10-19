@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
 from fake_site import complete_site  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 from test_app_epics import THREE, EpicsApp  # noqa: E402
 
 STALE = "This page is from an earlier session of the app. Reload it."
@@ -267,8 +267,10 @@ class DeliveryOfTheToken(Guarded):
             self.assertNotIn(self.token, path.read_text(encoding="utf-8"), path.name)
         for response in (self.get("/static/api.js"), self.get("/static/epics.js")):
             self.assertNotIn(self.token, response.get_data(as_text=True))
-        for source in ROOT.glob("*.py"):
-            self.assertNotIn(self.token, source.read_text(encoding="utf-8"), source.name)
+        sources = [ROOT / "app.py"] + sorted((ROOT / "jwi").rglob("*.py"))
+        self.assertEqual(len([s for s in sources if s.name != "__init__.py"]), 17, "app.py plus the 16 modules: the scan has shrunk")
+        for source in sources:
+            self.assertNotIn(self.token, source.read_text(encoding="utf-8"), source.relative_to(ROOT).as_posix())
 
     def test_the_token_is_never_in_a_route_response(self):
         for rule in api_rules():

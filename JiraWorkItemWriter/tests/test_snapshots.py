@@ -10,10 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import snapshots  # noqa: E402
-from adf import field_to_adf  # noqa: E402
-from snapshots import CHANGED, FORMATTING, NOT_TRACKED, SAME, VALUE, WORDS, compare, guard, managed_values  # noqa: E402
-from store import Store  # noqa: E402
+from jwi.flows import snapshots  # noqa: E402
+from jwi.core.adf import field_to_adf  # noqa: E402
+from jwi.flows.snapshots import CHANGED, FORMATTING, NOT_TRACKED, SAME, VALUE, WORDS, compare, guard, managed_values  # noqa: E402
+from jwi.core.store import Store  # noqa: E402
 
 IDS = {"phase": "customfield_10050", "acceptance_criteria": "customfield_10053",
        "unit_integration_test_specifications": "customfield_10055"}
