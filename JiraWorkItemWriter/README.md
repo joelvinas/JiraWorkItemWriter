@@ -91,10 +91,10 @@ Not ready for a real site. What is built, what was checked, and what remains are
 | Path | What is in it |
 |---|---|
 | `app.py` | The web app: the pages, the routes and the local protection. |
-| `jira_client.py`, `jira_payload.py`, `adf.py` | Talking to Jira: the client, the request bodies, and the conversion of text to Jira's document format. |
-| `epic_flow.py`, `story_flow.py`, `reconcile.py`, `snapshots.py`, `export.py` | The Epic and Story work: creating, key swaps, adoption, edit detection and export. |
-| `field_discovery.py`, `field_setup.py`, `fieldmap.py`, `selfcheck.py` | The field check, Setup and the Self-check. |
-| `intake.py`, `keys.py`, `settings.py`, `store.py` | Reading input files, key formats, settings, and the SQLite database. |
+| `jwi/access/jira_client.py`, `jwi/access/jira_payload.py`, `jwi/core/adf.py` | Talking to Jira: the client, the request bodies, and the conversion of text to Jira's document format. |
+| `jwi/flows/epic_flow.py`, `jwi/flows/story_flow.py`, `jwi/flows/reconcile.py`, `jwi/flows/snapshots.py`, `jwi/flows/export.py` | The Epic and Story work: creating, key swaps, adoption, edit detection and export. |
+| `jwi/fields/field_discovery.py`, `jwi/fields/field_setup.py`, `jwi/access/fieldmap.py`, `jwi/fields/selfcheck.py` | The field check, Setup and the Self-check. |
+| `jwi/flows/intake.py`, `jwi/core/keys.py`, `jwi/core/settings.py`, `jwi/core/store.py` | Reading input files, key formats, settings, and the SQLite database. |
 | `templates/`, `static/` | The pages and their scripts and styles. |
 | `docs/` | The decision record, the plan, the security notes and the guides. |
 | `samples/` | Example input files. |

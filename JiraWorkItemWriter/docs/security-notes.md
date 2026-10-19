@@ -13,7 +13,7 @@ A session: run `start.bat` (it runs `python app.py` and opens `http://127.0.0.1:
 1. **The browser tab** the app serves: trusted only if the request came from the app's own page (section 4).
 2. **The app**, a process the user runs. It holds the credentials and the local files, and listens on `127.0.0.1` only. [code: `app.py`, `tests/test_app_protection.py`]
 3. **The writer credential**, a service-account token: the only thing that lets the app change Jira.
-4. **Jira Cloud**, over HTTPS through `https://api.atlassian.com/ex/jira/{cloudId}/...`. TLS verification is the library default (`verify=` appears nowhere). [code: `settings.py`, `jira_client.py`]
+4. **Jira Cloud**, over HTTPS through `https://api.atlassian.com/ex/jira/{cloudId}/...`. TLS verification is the library default (`verify=` appears nowhere). [code: `jwi/core/settings.py`, `jwi/access/jira_client.py`]
 
 There is no login: anyone who can run code as that user can use the app (section 9).
 
@@ -21,16 +21,16 @@ There is no login: anyone who can run code as that user can use the app (section
 
 | Credential | File | Read in | Used for |
 |---|---|---|---|
-| Writer (email, API token, cloud ID) | `.env.writer` | `settings.py` `Settings.writer()` | everything day to day |
-| Admin (same shape), optional | `.env.admin` | `settings.py` `Settings.admin()` | the Setup page; the Self-check's admin check |
+| Writer (email, API token, cloud ID) | `.env.writer` | `jwi/core/settings.py` `Settings.writer()` | everything day to day |
+| Admin (same shape), optional | `.env.admin` | `jwi/core/settings.py` `Settings.admin()` | the Setup page; the Self-check's admin check |
 
 - Both files are git-ignored. [code: `.gitignore`, `tests/test_gitignore.py`]
-- `Credentials` hides secrets from `repr`. The token, email and cloud ID are never in a page or JSON answer; the browser gets the account's display name and the `site` address from `config.json`. [code: `settings.py`, `tests/test_app_epics.py`, `tests/test_app_stories.py`, `tests/test_app_gateway.py`, `tests/test_app_protection.py` assert no secret in responses] [live: Phases 9 to 12, no leak seen]
+- `Credentials` hides secrets from `repr`. The token, email and cloud ID are never in a page or JSON answer; the browser gets the account's display name and the `site` address from `config.json`. [code: `jwi/core/settings.py`, `tests/test_app_epics.py`, `tests/test_app_stories.py`, `tests/test_app_gateway.py`, `tests/test_app_protection.py` assert no secret in responses] [live: Phases 9 to 12, no leak seen]
 - **Writer rights at site level:** the token has no `manage:*` scopes, and the calls that need them (field contexts, screens, screen schemes) were refused with 401 "scope does not match". [live: Phase 10b] The account is not meant to be in the Jira administrators group. [assumed: its group membership was not inspected]
 - **Writer rights in DROP:** the writer works there because the space's Access setting is "Everyone's an admin", so it is effectively a space administrator there. It is not listed in the space's People. [live: Phase 12, owner's screenshot]
 - **Scopes:** `read:jira-work`, `write:jira-work`, `read:project:jira`, optionally `read:jira-user`. The token also carries `write:attachment:jira`, reserved for a planned feature (attaching the source YAML of an Epic or Story to its issue); nothing uses it today. [assumed: the owner's plan] `write:jira-work` may already cover adding attachments, making that scope redundant: Atlassian's scope list describes `write:jira-work` as "Create and edit issues in Jira, post comments as the user, create worklogs, and delete issues" ([scopes](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3LO-and-forge-apps/)), and an attachment also needs the Browse Projects and Create attachments permissions ([Atlassian](https://support.atlassian.com/jira/kb/how-to-add-an-attachment-to-a-jira-cloud-issue-using-rest-api/)). This is not advice to omit it.
-- **Delete:** the app has no delete code (the Jira client has `get`, `post` and `put` only). [code: `jira_client.py`] Whether the writer account can delete issues is **unverified**: it was never attempted. The same scope list includes "delete issues" in the description of `write:jira-work`, and in DROP the account has admin rights through the Access setting. [assumed: deletion also depends on the "Delete Issues" project permission, which was not checked]
-- **Admin account:** `Settings.admin()` is called by `admin_client()` (the Setup plan and apply routes) and by the Self-check's admin route, which signs in and makes read-only calls and changes nothing. The installation check only reads the file to see it is complete. The Epic and Story flows and routes never reference it (a test asserts this). Setup only adds fields, contexts and screen placements. [code: `app.py`, `selfcheck.py`, `field_setup.py`, `tests/test_admin_credential.py`] [live: Phase 4, Setup used once] The account is in the administrators group only while Setup runs, so a leaked token is inert otherwise. [assumed: Atlassian's behaviour, untested]
+- **Delete:** the app has no delete code (the Jira client has `get`, `post` and `put` only). [code: `jwi/access/jira_client.py`] Whether the writer account can delete issues is **unverified**: it was never attempted. The same scope list includes "delete issues" in the description of `write:jira-work`, and in DROP the account has admin rights through the Access setting. [assumed: deletion also depends on the "Delete Issues" project permission, which was not checked]
+- **Admin account:** `Settings.admin()` is called by `admin_client()` (the Setup plan and apply routes) and by the Self-check's admin route, which signs in and makes read-only calls and changes nothing. The installation check only reads the file to see it is complete. The Epic and Story flows and routes never reference it (a test asserts this). Setup only adds fields, contexts and screen placements. [code: `app.py`, `jwi/fields/selfcheck.py`, `jwi/fields/field_setup.py`, `tests/test_admin_credential.py`] [live: Phase 4, Setup used once] The account is in the administrators group only while Setup runs, so a leaked token is inert otherwise. [assumed: Atlassian's behaviour, untested]
 - `/api/send` uses the writer's token with a direct `requests.put`. [code: `app.py`]
 
 ## 4. Protection on every request
@@ -49,27 +49,27 @@ One hook, `protect()`, with 44 tests. [code: `app.py`, `tests/test_app_protectio
 
 | File | Holds | Notes |
 |---|---|---|
-| `workitems.db` | which proposed key became which Jira key, pending references and links, and **snapshots of every managed field as Jira returned it: the full Epic and Story text** | unencrypted, SQLite [code: `store.py`] |
-| `output/*.yaml` | exported Epics with real keys (full text) | only `POST /api/epics/export` with `write: true` [code: `export.py`] |
-| `field_ids.json`, `field_ids.report.json` | field and issue-type ids per project; the check's findings | rebuilt by the Field check [code: `field_discovery.py`] |
-| `config.json`, `.env.*` | project keys, field list, `site`; credentials | only read by the app [code: `settings.py`] |
+| `workitems.db` | which proposed key became which Jira key, pending references and links, and **snapshots of every managed field as Jira returned it: the full Epic and Story text** | unencrypted, SQLite [code: `jwi/core/store.py`] |
+| `output/*.yaml` | exported Epics with real keys (full text) | only `POST /api/epics/export` with `write: true` [code: `jwi/flows/export.py`] |
+| `field_ids.json`, `field_ids.report.json` | field and issue-type ids per project; the check's findings | rebuilt by the Field check [code: `jwi/fields/field_discovery.py`] |
+| `config.json`, `.env.*` | project keys, field list, `site`; credentials | only read by the app [code: `jwi/core/settings.py`] |
 
-The database, its backups and `output/` hold full text and must stay **out of Git and out of synced folders**; all these names are git-ignored. [code: `.gitignore`] The app writes no log or trace file: a Jira trace exists in `jira_client.py` but no code turns it on. [code: `jira_client.py`, `app.py`] **The console** shows Flask's request lines: method, path and status, with no request bodies and no tokens. [live: Phase 12, a three-line excerpt of the owner's server log of 2026-10-05, for example `"POST /api/fields/check HTTP/1.1" 403 -`, `"GET /fields HTTP/1.1" 200 -`, `"POST /api/fields/check HTTP/1.1" 200 -`]
+The database, its backups and `output/` hold full text and must stay **out of Git and out of synced folders**; all these names are git-ignored. [code: `.gitignore`] The app writes no log or trace file: a Jira trace exists in `jwi/access/jira_client.py` but no code turns it on. [code: `jwi/access/jira_client.py`, `app.py`] **The console** shows Flask's request lines: method, path and status, with no request bodies and no tokens. [live: Phase 12, a three-line excerpt of the owner's server log of 2026-10-05, for example `"POST /api/fields/check HTTP/1.1" 403 -`, `"GET /fields HTTP/1.1" 200 -`, `"POST /api/fields/check HTTP/1.1" 200 -`]
 
 ## 6. Input handling
 
-- **YAML:** `yaml.safe_load` only (`jira_payload.load_yaml`); the one other YAML call is `yaml.dump` with a `SafeDumper` subclass, for output. No `eval`, `exec`, `pickle` or `subprocess` in the application code. [code: `jira_payload.py`, `export.py`; searched `*.py`]
-- **Limits and validation:** bodies up to 2 MB; at most 200 story files per request; Jira issue keys, `/api/forget` keys, project names (must be in `config.json`), export file names and the project key in JQL (`jql_quote`) are checked before use. [code: `app.py`, `jira_payload.py`, `export.py`, `epic_flow.py`]
-- **Text to Jira:** it becomes ADF JSON in `adf.py`. ADF text nodes are literal, so nothing in the YAML is read as markup, except in the one field format that turns Markdown pipe tables, `` `code` `` and `**bold**` into table, code and bold nodes. [code: `adf.py`] [live: Phases 8, 10b; stored ADF identical to what was sent]
+- **YAML:** `yaml.safe_load` only (`jira_payload.load_yaml`); the one other YAML call is `yaml.dump` with a `SafeDumper` subclass, for output. No `eval`, `exec`, `pickle` or `subprocess` in the application code. [code: `jwi/access/jira_payload.py`, `jwi/flows/export.py`; searched `app.py` and `jwi/**/*.py`]
+- **Limits and validation:** bodies up to 2 MB; at most 200 story files per request; Jira issue keys, `/api/forget` keys, project names (must be in `config.json`), export file names and the project key in JQL (`jql_quote`) are checked before use. [code: `app.py`, `jwi/access/jira_payload.py`, `jwi/flows/export.py`, `jwi/flows/epic_flow.py`]
+- **Text to Jira:** it becomes ADF JSON in `jwi/core/adf.py`. ADF text nodes are literal, so nothing in the YAML is read as markup, except in the one field format that turns Markdown pipe tables, `` `code` `` and `**bold**` into table, code and bold nodes. [code: `jwi/core/adf.py`] [live: Phases 8, 10b; stored ADF identical to what was sent]
 - **Text to the browser:** Jinja autoescape; the scripts use `textContent`, never `innerHTML`. The only `|safe` renders the app's own two guide files. [code: `templates/help.html`; searched `static/*.js`]
 
 ## 7. Writes to Jira
 
 Writing routes (full table in the plan): Epics `create`, `update`; Stories `create`, `create-all`, `links`, `update`; Edit mode's `send` (a PUT to any issue key the writer may edit); Setup's `apply` (admin account). [code: `app.py`]
-- **Gate before each create:** a live check of project, issue type, fields, `parent` and link types (`check_gate`, `check_story_gate`); a Story's parent is read before the duplicate search; pages ask for confirmation; "create all" stops at the first problem. [code: `epic_flow.py`, `story_flow.py`] [live: Phases 9b to 11]
-- **No automatic retry of a create:** the client retries only HTTP 429 (any method) and 5xx for GET. A failed or unclear create is reported ("may have been created") and the next attempt's duplicate check finds it. [code: `jira_client.py`; offline tests] [assumed: a 429 means "not processed", per Atlassian; never seen on a POST]
-- **Duplicate checks:** an Epic with the same summary in the project; a Story with the same summary under the same parent. Creating anyway needs `allow_duplicate: true`. [code: `epic_flow.py`, `story_flow.py`] [live: Phases 9, 11; a stopped re-run made no write]
-- **Overwrite guard:** before a fix-up edit, the fields about to change are compared with the last snapshot the app wrote; a difference stops it. [code: `snapshots.py`] [live: Phase 9; a person's edit blocked an update]
+- **Gate before each create:** a live check of project, issue type, fields, `parent` and link types (`check_gate`, `check_story_gate`); a Story's parent is read before the duplicate search; pages ask for confirmation; "create all" stops at the first problem. [code: `jwi/flows/epic_flow.py`, `jwi/flows/story_flow.py`] [live: Phases 9b to 11]
+- **No automatic retry of a create:** the client retries only HTTP 429 (any method) and 5xx for GET. A failed or unclear create is reported ("may have been created") and the next attempt's duplicate check finds it. [code: `jwi/access/jira_client.py`; offline tests] [assumed: a 429 means "not processed", per Atlassian; never seen on a POST]
+- **Duplicate checks:** an Epic with the same summary in the project; a Story with the same summary under the same parent. Creating anyway needs `allow_duplicate: true`. [code: `jwi/flows/epic_flow.py`, `jwi/flows/story_flow.py`] [live: Phases 9, 11; a stopped re-run made no write]
+- **Overwrite guard:** before a fix-up edit, the fields about to change are compared with the last snapshot the app wrote; a difference stops it. [code: `jwi/flows/snapshots.py`] [live: Phase 9; a person's edit blocked an update]
 - **Edit mode (`/api/send`) has no gate and no overwrite guard**: it sends the reviewed JSON for the key given (pattern-checked) after a confirmation. [code: `app.py`]
 - A link is made once (existing links are read first); its direction was confirmed in the browser. [live: Phase 11, Blocks only]
 

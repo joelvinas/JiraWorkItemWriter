@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from fieldmap import PLAIN, FieldMapError, FieldSpec, builtin_specs, fields_for  # noqa: E402
-from jira_payload import load_field_map  # noqa: E402
+from jwi.access.fieldmap import PLAIN, FieldMapError, FieldSpec, builtin_specs, fields_for  # noqa: E402
+from jwi.access.jira_payload import load_field_map  # noqa: E402
 from test_field_discovery import SAVED, trash_config  # noqa: E402
 
 FIELD_MAP = load_field_map(ROOT / "field_map.json")

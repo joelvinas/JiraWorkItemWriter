@@ -13,8 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import keys  # noqa: E402
-from store import (  # noqa: E402
+from jwi.core import keys  # noqa: E402
+from jwi.core.store import (  # noqa: E402
     SCHEMA_VERSION,
     AlreadyRegistered,
     Store,
@@ -414,7 +414,7 @@ class Snapshots(StoreCase):
         self.assertEqual(len(self.store.snapshot_history(10051)), 4)  # the refused one left nothing behind
 
     def test_an_adopted_snapshot_is_a_baseline_and_an_observed_one_is_not(self):
-        from store import BASELINE_EVENTS
+        from jwi.core.store import BASELINE_EVENTS
         self.assertEqual(BASELINE_EVENTS, ("created", "updated", "adopted"))
         adopted = self.snap("adopted")
         self.clock.advance(seconds=1)
@@ -461,7 +461,7 @@ class AdoptionNotes(StoreCase):
 
     def test_there_is_no_way_to_undo_a_decline_through_the_store(self):
         self.assertFalse(any("undecline" in n or "remove_decline" in n or "forget" in n for n in dir(self.store.__class__)
-                             + [m for m in dir(__import__("store").Ops)]))
+                             + [m for m in dir(__import__("jwi.core.store", fromlist=["Ops"]).Ops)]))
 
     def test_both_survive_a_restart(self):
         self.store.set_field_policy(10051, "description", "formatting")
@@ -520,7 +520,7 @@ class WhereTheFileLives(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
     def test_the_default_location_is_beside_the_app(self):
-        from settings import Settings
+        from jwi.core.settings import Settings
         self.assertEqual(Settings(ROOT).database_path, ROOT / "workitems.db")
 
 

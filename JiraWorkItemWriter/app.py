@@ -14,26 +14,26 @@ import markdown
 import requests
 from flask import Flask, jsonify, render_template, request
 
-import export
-import reconcile
-import selfcheck
-from epic_flow import EpicFlow, check_gate, gone_message
-from field_discovery import discover, load_cache, passed_projects, team_checklist, write_cache
-from field_setup import apply as setup_apply
-from field_setup import plan as setup_plan
-from fieldmap import FieldMapError, fields_for
-from intake import parse_epics, parse_story_set
-from jira_client import JiraClient, JiraError
-from jira_payload import (
+from jwi.flows import export
+from jwi.flows import reconcile
+from jwi.fields import selfcheck
+from jwi.flows.epic_flow import EpicFlow, check_gate, gone_message
+from jwi.fields.field_discovery import discover, load_cache, passed_projects, team_checklist, write_cache
+from jwi.fields.field_setup import apply as setup_apply
+from jwi.fields.field_setup import plan as setup_plan
+from jwi.access.fieldmap import FieldMapError, fields_for
+from jwi.flows.intake import parse_epics, parse_story_set
+from jwi.access.jira_client import JiraClient, JiraError
+from jwi.access.jira_payload import (
     ISSUE_KEY_RE,
     StoryFileError,
     build_payload,
     load_field_map,
     parse_story,
 )
-from settings import Settings, SettingsError
-from store import Store, StoreError
-from story_flow import StoryFlow, check_story_gate, parent_key_of
+from jwi.core.settings import Settings, SettingsError
+from jwi.core.store import Store, StoreError
+from jwi.flows.story_flow import StoryFlow, check_story_gate, parent_key_of
 
 BASE_DIR = Path(__file__).resolve().parent
 # Credentials come from .env.writer (see settings.py). Tests replace this object.

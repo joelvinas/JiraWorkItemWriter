@@ -9,10 +9,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import export  # noqa: E402
-from adf import adf_to_text  # noqa: E402
-from intake import parse_epics  # noqa: E402
-from store import Store  # noqa: E402
+from jwi.flows import export  # noqa: E402
+from jwi.core.adf import adf_to_text  # noqa: E402
+from jwi.flows.intake import parse_epics  # noqa: E402
+from jwi.core.store import Store  # noqa: E402
 from test_app_epics import EpicsApp, THREE, epics_text  # noqa: E402
 from fake_site import complete_site  # noqa: E402
 from test_epic_flow import epic_dict  # noqa: E402

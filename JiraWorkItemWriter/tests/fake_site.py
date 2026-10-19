@@ -20,7 +20,7 @@ import base64
 import re
 from datetime import datetime, timedelta, timezone
 
-from adf import adf_to_text
+from jwi.core.adf import adf_to_text
 from fake_jira import FakeJira
 
 CF = "com.atlassian.jira.plugin.system.customfieldtypes"

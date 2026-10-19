@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
-import field_setup  # noqa: E402
-from epic_flow import jql_quote, find_issues  # noqa: E402
-from field_discovery import (  # noqa: E402
+from jwi.fields import field_setup  # noqa: E402
+from jwi.flows.epic_flow import jql_quote, find_issues  # noqa: E402
+from jwi.fields.field_discovery import (  # noqa: E402
     CLASSIC,
     NEXT_GEN,
     cache_from,
@@ -29,9 +29,9 @@ from field_discovery import (  # noqa: E402
     team_checklist,
     write_cache,
 )
-from fieldmap import fields_for  # noqa: E402
-from jira_payload import load_field_map  # noqa: E402
-from settings import SettingsError, read_config  # noqa: E402
+from jwi.access.fieldmap import fields_for  # noqa: E402
+from jwi.access.jira_payload import load_field_map  # noqa: E402
+from jwi.core.settings import SettingsError, read_config  # noqa: E402
 from test_app_fields import EMAIL, TOKEN, FieldsApp  # noqa: E402
 from test_field_discovery import (  # noqa: E402
     CF,
@@ -508,7 +508,7 @@ class TheCreateGate(DiscoveryCase):
         self.config = both()
 
     def test_a_team_managed_epic_passes_the_gate_and_uses_its_own_issue_type(self):
-        from epic_flow import check_gate
+        from jwi.flows.epic_flow import check_gate
         trash(self.fake)
         drop(self.fake)
         gate = check_gate(self.client, self.config, "DROP", "Epic")
@@ -516,7 +516,7 @@ class TheCreateGate(DiscoveryCase):
         self.assertEqual(gate.result["projects"]["DROP"]["issue_types"]["Epic"]["id"], "10052")
 
     def test_a_missing_layout_field_stops_only_that_projects_epic_with_the_layout_instruction(self):
-        from epic_flow import check_gate
+        from jwi.flows.epic_flow import check_gate
         trash(self.fake)
         drop(self.fake, epic=layout([n for n in EPIC_NAMES if n != "Phase"]))
         gate = check_gate(self.client, self.config, "DROP", "Epic")
@@ -574,7 +574,7 @@ class TheGuide(unittest.TestCase):
 
     def test_what_the_check_says_is_in_the_guide(self):
         # Drift test: the messages quoted in the guide are the ones the code produces.
-        from field_discovery import _layout_problem
+        from jwi.fields.field_discovery import _layout_problem
         samples = {
             "not_on_layout": {"status": "not_on_layout"},
             "missing": {"status": "missing"},
@@ -621,7 +621,9 @@ class JqlQuotesTheProjectKey(DiscoveryCase):
 
     def test_no_jql_in_the_app_leaves_a_project_key_unquoted(self):
         # Every JQL string the app builds lives behind jql_quote: look for any other `project =` in the source.
-        for path in ROOT.glob("*.py"):
+        sources = [ROOT / "app.py"] + sorted((ROOT / "jwi").rglob("*.py"))
+        self.assertEqual(len([s for s in sources if s.name != "__init__.py"]), 17, "app.py plus the 16 modules: the scan has shrunk")
+        for path in sources:
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
                 if re.search(r"project\s*(=|in)\s*[^\s\"'{(]", line) and "jql" in line.lower():
                     self.fail(f"{path.name}:{number} builds JQL with an unquoted project: {line.strip()}")

@@ -15,8 +15,8 @@ import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import ADMIN_EMAIL, WRITER_EMAIL, complete_site, the_users_site  # noqa: E402
-from settings import Settings  # noqa: E402
-import settings as settings_module  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
+from jwi.core import settings as settings_module  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 GUIDE = ROOT / "docs" / "support" / "SETUP-service-accounts.md"

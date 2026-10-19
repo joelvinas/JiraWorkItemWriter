@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID, FakeJira  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 from test_field_discovery import SAVED, field_list, trash, trash_config  # noqa: E402
 
 EMAIL = "story-writer-bot@serviceaccount.atlassian.com"

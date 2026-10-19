@@ -11,8 +11,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import keys  # noqa: E402
-from keys import KeyFormat, KeyToken, find_tokens, parse_key, references, render, render_value, unresolved  # noqa: E402
+from jwi.core import keys  # noqa: E402
+from jwi.core.keys import KeyFormat, KeyToken, find_tokens, parse_key, references, render, render_value, unresolved  # noqa: E402
 
 EPIC_01 = yaml.safe_load((ROOT / "samples" / "proj-epic-01.yaml").read_text(encoding="utf-8"))[0]
 EXPORT = yaml.safe_load((ROOT / "samples" / "sample-export.yaml").read_text(encoding="utf-8"))

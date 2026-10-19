@@ -19,9 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-import keys
-from jira_payload import ISSUE_KEY_RE, StoryFileError, load_yaml
-from keys import KeyToken
+from jwi.core import keys
+from jwi.access.jira_payload import ISSUE_KEY_RE, StoryFileError, load_yaml
+from jwi.core.keys import KeyToken
 
 EPIC_TEXT_FIELDS = ("summary", "description", "phase", "document_section_reference", "relative_complexity_note")
 EPIC_FIELDS = ("key", "proposed_key", "jira_id", *EPIC_TEXT_FIELDS)

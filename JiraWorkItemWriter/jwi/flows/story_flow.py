@@ -32,9 +32,9 @@ from typing import Any
 
 import requests
 
-import keys
-import snapshots
-from epic_flow import (
+from jwi.core import keys
+from jwi.flows import snapshots
+from jwi.flows.epic_flow import (
     EpicFlow,
     Gate,
     CreateResult,
@@ -45,10 +45,10 @@ from epic_flow import (
     gone_message,
     label_for,
 )
-from intake import Story, StorySet
-from jira_client import JiraClient, JiraError
-from jira_payload import StoryFileError, fields_from
-from store import Store, StoreError
+from jwi.flows.intake import Story, StorySet
+from jwi.access.jira_client import JiraClient, JiraError
+from jwi.access.jira_payload import StoryFileError, fields_from
+from jwi.core.store import Store, StoreError
 
 STORY_TYPE = "Story"
 EPIC_TYPE = "Epic"

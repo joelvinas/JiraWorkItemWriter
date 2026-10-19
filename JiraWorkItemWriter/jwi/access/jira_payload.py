@@ -17,9 +17,9 @@ from typing import Any, Iterator
 
 import yaml
 
-import keys
-from adf import adf_to_text, field_to_adf
-from fieldmap import FieldSpec
+from jwi.core import keys
+from jwi.core.adf import adf_to_text, field_to_adf
+from jwi.access.fieldmap import FieldSpec
 
 ISSUE_KEY_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
 FENCE_RE = re.compile(r"^\s*```[a-zA-Z]*\s*\n(.*?)\n\s*```\s*$", re.DOTALL)

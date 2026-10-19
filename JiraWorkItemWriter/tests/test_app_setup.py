@@ -15,7 +15,7 @@ import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
 from fake_jira import CLOUD_ID  # noqa: E402
 from fake_site import ADMIN_EMAIL, WRITER_EMAIL, the_users_site  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 from test_field_discovery import trash_config  # noqa: E402
 
 ADMIN_TOKEN = "s3cret-admin-token"

@@ -10,10 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import reconcile  # noqa: E402
-from adf import adf_to_text, field_to_adf, find_nodes  # noqa: E402
-from reconcile import DIFFERENT, FORMATTING, REFERENCES, SAME, adopt_matches, classify, decline, merge  # noqa: E402
-from store import Ops, StoreError  # noqa: E402
+from jwi.flows import reconcile  # noqa: E402
+from jwi.core.adf import adf_to_text, field_to_adf, find_nodes  # noqa: E402
+from jwi.flows.reconcile import DIFFERENT, FORMATTING, REFERENCES, SAME, adopt_matches, classify, decline, merge  # noqa: E402
+from jwi.core.store import Ops, StoreError  # noqa: E402
 from test_epic_flow import FlowCase, epic_dict, file_of  # noqa: E402
 
 
@@ -421,7 +421,7 @@ class ExportedFiles(Scenario):
         self.site.issues["TRASH-2"]["fields"]["summary"] = "Renamed by someone"
         text = ("key: TRASH-2\nproposed_key: '@@Epic-02@@'\njira_id: '%s'\nsummary: Epic 2 title\ndescription: %s\nphase: Phase 1\n"
                 "document_section_reference: §2\nrelative_complexity_note: Note.\n" % (self.site.issues["TRASH-2"]["id"], "Builds on @@Epic-01@@."))
-        from intake import parse_epics
+        from jwi.flows.intake import parse_epics
         match = self.by(reconcile.reconcile(self.flow, parse_epics(text)))["epic:2"]
         self.assertEqual([c.key for c in match.candidates], ["TRASH-2"])
         self.assertEqual({f.name: f.status for f in match.fields}["summary"], DIFFERENT)

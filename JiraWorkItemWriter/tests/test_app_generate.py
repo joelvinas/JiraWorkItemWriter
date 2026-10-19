@@ -10,8 +10,8 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import app as app_module  # noqa: E402
-from adf import adf_to_text, find_nodes  # noqa: E402
-from jira_payload import load_field_map  # noqa: E402
+from jwi.core.adf import adf_to_text, find_nodes  # noqa: E402
+from jwi.access.jira_payload import load_field_map  # noqa: E402
 from test_app_fields import FieldsApp, SAVED  # noqa: E402
 from test_field_discovery import field_list  # noqa: E402
 
@@ -73,7 +73,7 @@ class Generate(FieldsApp):
         self.assertFalse(self.cache.exists())
 
     def test_a_missing_cache_and_unreachable_jira_is_a_readable_error(self):
-        from settings import Settings
+        from jwi.core.settings import Settings
         app_module.settings = Settings(self.dir, gateway="http://127.0.0.1:9/ex/jira")
         r = self.generate()
         self.assertEqual(r.status_code, 400)

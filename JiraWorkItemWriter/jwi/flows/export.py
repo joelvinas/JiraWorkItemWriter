@@ -13,9 +13,9 @@ from pathlib import Path
 
 import yaml
 
-import keys
-from intake import EpicFile
-from store import Store
+from jwi.core import keys
+from jwi.flows.intake import EpicFile
+from jwi.core.store import Store
 
 OUTPUT_DIR = "output"
 EPICS_DIR = "epics"

@@ -75,7 +75,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 
 ## Decision (proposed)
 
-**1. Absorb the Checker's client as modules, at the top level beside `app.py`.** (The Checker folder is deleted, so nothing is imported from it; the code was copied in.) `jira_client.py` takes the Checker's `Jira` class, the service-account token with the cloud ID through the gateway (OAuth and the classic site-URL mode were not ported), and the retry rules: retry 429 for any method (Jira did not process the request, as Atlassian documents it) and 5xx for GET only. A failed or 5xx create is therefore never retried into a duplicate. Calls go through it, **with one exception: `/api/send` (Edit mode) uses a direct `requests.put`, so the client's retry rules do not apply to it** (one attempt, a 30-second timeout). `sys.exit`, `print` and `input` became exceptions and return values.
+**1. Absorb the Checker's client as modules, at the top level beside `app.py`.** (The Checker folder is deleted, so nothing is imported from it; the code was copied in.) `jwi/access/jira_client.py` takes the Checker's `Jira` class, the service-account token with the cloud ID through the gateway (OAuth and the classic site-URL mode were not ported), and the retry rules: retry 429 for any method (Jira did not process the request, as Atlassian documents it) and 5xx for GET only. A failed or 5xx create is therefore never retried into a duplicate. Calls go through it, **with one exception: `/api/send` (Edit mode) uses a direct `requests.put`, so the client's retry rules do not apply to it** (one attempt, a 30-second timeout). `sys.exit`, `print` and `input` became exceptions and return values.
 
 **2. The README's "field validation gate" is the Checker's create-metadata check.** Before any push, the gate confirms via `/issue/createmeta` that every field the issue uses is accepted for the target project and issue type. It also reports other required-on-create fields and whether `parent` is available (needed at Story level). This runs on the writer credential alone, live on every create, never from a saved file. Where Jira refuses the finer-grained context and screen reads (they need Administer Jira), the result degrades to "unknown", and `createmeta` remains the authority. For team-managed projects it is the only authority (decision 14).
 - **Parent check (Stories):** the parent must exist, be in the same project, and be that project's Epic: its issue type id must equal the Epic type id read from the same project's create metadata, with the hierarchy level (1 for an Epic) only a cross-check. Jira's own refusal of a create is shown as it is, and nothing is assumed to be accepted in another project. Every dependency's link type must exist on the site (decision 15).
@@ -144,7 +144,7 @@ README v5 is provisional. The items below need correcting in it when this work l
 
 **11. The app uses Jira REST API v3 and Atlassian Document Format (ADF), not v2 and wiki markup.** (Decided after the Phase 2 live checks.) In v3 the description and the multi-line custom fields must be ADF objects; single-line custom fields stay plain strings.
 - ADF text nodes are literal, so the snake_case names, asterisks and braces in Epic text need no escaping: ADF removed the wiki-markup concern.
-- A small converter (`adf.py`) turns YAML text into ADF. Each multi-line custom field declares a `format` in `config.json` (validated by `settings.py`; allowed only on textarea fields; default `text`):
+- A small converter (`jwi/core/adf.py`) turns YAML text into ADF. Each multi-line custom field declares a `format` in `config.json` (validated by `jwi/core/settings.py`; allowed only on textarea fields; default `text`):
 
   | `format` | Stored in Jira as | Used for |
   |---|---|---|
@@ -274,3 +274,4 @@ This pass brought the ADR in line with what was built through the end of Phase 1
 - **Known limits** now list accepted limits and unverified items only; verified results are in the plan. Volatile facts (counts, versions, audit results) are left to `docs/security-notes.md` and the plan.
 - **Open questions** were brought up to date; Status and Date are unchanged.
 - **README:** it now exists, so the Consequences line and open question 1 say so (the rest of the ADR is unchanged).
+- **Module files** now live under `jwi/<group>/` (core, access, fields, flows); module names are unchanged.

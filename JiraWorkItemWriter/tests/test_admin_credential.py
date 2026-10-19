@@ -20,6 +20,23 @@ FLOW_MODULES = ("epic_flow", "story_flow", "reconcile", "export", "snapshots", "
 ADMIN_USERS = {"admin_client", "selfcheck_admin", "setup_plan_route", "setup_apply_route"}
 
 
+def source_path(name: str) -> Path:
+    """The one file that holds module `name`: jwi/<group>/<name>.py."""
+    found = sorted((ROOT / "jwi").glob(f"*/{name}.py"))
+    assert len(found) == 1, (name, found)
+    return found[0]
+
+
+def imports_setup_or_selfcheck(tree) -> list[str]:
+    """Imports of the Setup or Self-check code, by the last dotted component, so `from jwi.fields.field_setup import x` counts."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
+            found += [n for n in names if n.split(".")[-1] in ("field_setup", "selfcheck")]
+    return found
+
+
 def uses_admin(node) -> list[str]:
     found = []
     for n in ast.walk(node):
@@ -60,12 +77,16 @@ class WhoReadsTheAdminCredential(unittest.TestCase):
 
     def test_the_flow_modules_never_reference_it_either(self):
         for name in FLOW_MODULES:
-            tree = ast.parse((ROOT / f"{name}.py").read_text(encoding="utf-8"))
+            tree = ast.parse(source_path(name).read_text(encoding="utf-8"))
             self.assertEqual(uses_admin(tree), [], f"{name}.py references the admin credential")
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Import, ast.ImportFrom)):
-                    names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
-                    self.assertFalse(any(n in ("field_setup", "selfcheck") for n in names), f"{name}.py imports the Setup or Self-check code")
+            self.assertEqual(imports_setup_or_selfcheck(tree), [], f"{name}.py imports the Setup or Self-check code")
+
+    def test_the_import_check_is_not_vacuous(self):
+        for source in ("import jwi.fields.field_setup", "from jwi.fields.field_setup import apply", "from jwi.fields import field_setup",
+                       "from jwi.fields.selfcheck import installation", "import field_setup"):
+            self.assertNotEqual(imports_setup_or_selfcheck(ast.parse(source)), [], source)
+        for source in ("from jwi.fields.field_discovery import discover", "import jwi.core.store"):
+            self.assertEqual(imports_setup_or_selfcheck(ast.parse(source)), [], source)
 
     def test_in_app_py_only_the_setup_routes_and_the_self_check_admin_route_use_it(self):
         users = {fn.name for fn in self.functions if uses_admin(fn)}

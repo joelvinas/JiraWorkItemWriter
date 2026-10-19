@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from adf import FORMATS as ADF_FORMATS
-from adf import TEXT
+from jwi.core.adf import FORMATS as ADF_FORMATS
+from jwi.core.adf import TEXT
 
 PLAIN = "plain"
 FORMATS = (PLAIN, *ADF_FORMATS)

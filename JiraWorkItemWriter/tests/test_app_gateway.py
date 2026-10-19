@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 import app as app_module  # noqa: E402
 from clients import api_client  # noqa: E402
-from settings import Settings  # noqa: E402
+from jwi.core.settings import Settings  # noqa: E402
 
 EMAIL = "story-writer-bot@serviceaccount.atlassian.com"
 TOKEN = "s3cret-writer-token"
@@ -138,7 +138,7 @@ class SendThroughGateway(unittest.TestCase):
         self.assertEqual(FakeGateway.seen, [])
 
     def test_an_adf_payload_is_sent_as_it_is(self):
-        from adf import field_to_adf
+        from jwi.core.adf import field_to_adf
         payload = {"fields": {"summary": "x", "description": field_to_adf("Hello\n\nWorld", "text")}}
         self.assertTrue(self.send(payload).get_json()["ok"])
         self.assertEqual(FakeGateway.seen[-1][3], payload)
