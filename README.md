@@ -121,3 +121,16 @@ The suite runs offline against a fake Jira. The live checks in `tests/test_live.
 ## License
 
 Released under the [MIT License](LICENSE).
+
+### Third-party licenses
+
+This project is not bundled with its dependencies. They are installed from PyPI via `requirements.txt` and remain under their own licenses (checked against the pinned versions):
+
+| License | Packages |
+|---|---|
+| MIT | blinker, charset-normalizer, PyYAML, urllib3 |
+| BSD-3-Clause | click, Flask, idna, itsdangerous, Jinja2, Markdown, MarkupSafe, python-dotenv, Werkzeug |
+| Apache-2.0 | requests |
+| MPL-2.0 | certifi |
+
+All are compatible with distributing this project under MIT. If you redistribute the dependencies themselves (for example in a frozen executable or a container image), include their license notices; for certifi (MPL-2.0) that also means keeping its source available. Re-check this table when you change a pin in `requirements.txt`.
