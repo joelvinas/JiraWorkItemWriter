@@ -117,3 +117,7 @@ The suite runs offline against a fake Jira. The live checks in `tests/test_live.
 - [Security notes](docs/security-notes.md)
 - [Setup guide](docs/support/SETUP-service-accounts.md)
 - [Team-managed fields guide](docs/support/SETUP-team-managed-fields.md)
+
+## License
+
+Released under the [MIT License](LICENSE).
